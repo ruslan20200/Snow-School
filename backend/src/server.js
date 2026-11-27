@@ -1,10 +1,17 @@
 import { createServer } from "node:http";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSessionCookie, parseCookies } from "./auth.js";
 import { openSchoolDb } from "./db.js";
 import { runLessonAdvisor } from "./ai-coach.js";
+
+const rootEnvPath = fileURLToPath(new URL("../../.env", import.meta.url));
+if (existsSync(rootEnvPath) && typeof process.loadEnvFile === "function") {
+  try {
+    process.loadEnvFile(rootEnvPath);
+  } catch {}
+}
 
 function readJson(req, maxBytes = 32768) {
   return new Promise((resolve, reject) => {
@@ -88,7 +95,7 @@ export function createApiHandler({ dataDir } = {}) {
             meta: String(body.prompt || "").slice(0, 160),
           });
         }
-        const advice = runLessonAdvisor({
+        const advice = await runLessonAdvisor({
           prompt: body.prompt || "",
           disciplineHint: body.disciplineHint,
           angleHint: body.angleHint,

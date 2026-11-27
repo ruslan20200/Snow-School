@@ -1097,6 +1097,18 @@ h4 {
   color: var(--muted);
 }
 
+.gemini-tip-box {
+  padding: 12px;
+  background: rgba(31, 184, 195, 0.08);
+  border-left: 3px solid var(--cyan);
+}
+
+.gemini-tip-box p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink-2);
+}
+
 .pass-timeline ul {
   margin: 6px 0 0;
   padding-left: 16px;

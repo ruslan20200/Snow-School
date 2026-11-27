@@ -10,7 +10,7 @@ export const INITIAL_SETTINGS = {
   contactPerson: "Артур Ковалевский",
   phoneDisplay: "+7 707 940 17 55",
   whatsappNumber: "77079401755",
-  partnerUrl: "https://www.almaty-travel.kz",
+  partnerUrl: "https://almaty-travel.onrender.com/",
   legalEntity:
     "ИП «KAZAKHSTAN TRAVEL AGENCY», ИИН 890211300427 · г. Алматы, ул. Ходжи Мукана, 28, офис 26",
   weatherMode: "optimal",

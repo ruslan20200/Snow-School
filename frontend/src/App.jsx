@@ -713,17 +713,17 @@ export function HomePage({ currentUser, navigate }) {
                 <h3>Трансфер и индивидуальные туры по Казахстану</h3>
                 <p>
                   Гостям из других городов и стран наше партнёрское агентство{" "}
-                  <strong>almaty-travel.kz</strong> организует встречу в аэропорту,
+                  <strong>Almaty Travel</strong> организует встречу в аэропорту,
                   трансфер на курорты и поездки на Чарынский каньон, озёра Кольсай
                   и Каинды.
                 </p>
                 <a
-                  href={settings.partnerUrl}
+                  href="https://almaty-travel.onrender.com/"
                   target="_blank"
                   rel="noreferrer"
                   className="btn btn-outline"
                 >
-                  Перейти на almaty-travel.kz ↗
+                  Перейти на Almaty Travel ↗
                 </a>
               </aside>
             </div>
@@ -806,8 +806,12 @@ export function HomePage({ currentUser, navigate }) {
             <a href={`tel:+${settings.whatsappNumber}`}>
               {settings.phoneDisplay} ({settings.contactPerson})
             </a>
-            <a href={settings.partnerUrl} target="_blank" rel="noreferrer">
-              Трансфер и экскурсии: almaty-travel.kz ↗
+            <a
+              href="https://almaty-travel.onrender.com/"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Трансфер и экскурсии: Almaty Travel ↗
             </a>
             <a
               href={currentUser ? "/account" : "/login"}

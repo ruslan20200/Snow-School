@@ -103,6 +103,8 @@ export function TurnSimulator({
   // Optional 1-line AI natural language quick-fill
   const [aiText, setAiText] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiCoachTip, setAiCoachTip] = useState("");
+  const [aiCustomSteps, setAiCustomSteps] = useState(null);
 
   const activeResort =
     resorts.find((r) => r.name === resortName) || resorts[0] || {};
@@ -178,18 +180,20 @@ export function TurnSimulator({
       });
       if (res.parsed?.discipline) setDiscipline(res.parsed.discipline);
       if (res.parsed?.resort) setResortName(res.parsed.resort);
-      if (res.parsed?.ridersCount) {
+      if (res.parsed?.isKids) {
+        setWho("kids");
+        setRidersCount(1);
+      } else if (res.parsed?.ridersCount) {
         const c = res.parsed.ridersCount;
         setRidersCount(c);
         setWho(c === 1 ? "solo" : c === 2 ? "pair" : "friends");
       }
-      if (res.recommendation?.format === "kids") {
-        setWho("kids");
-        setRidersCount(1);
-      }
-      if (res.parsed?.angle >= 45) setExp("confident");
-      else if (res.parsed?.angle >= 22) setExp("riding");
-      else setExp("beginner");
+      if (res.parsed?.exp) setExp(res.parsed.exp);
+      if (res.parsed?.startTime) setCustomStartTime(res.parsed.startTime);
+      if (res.parsed?.durationId) setSelectedDurationId(res.parsed.durationId);
+      setAiCoachTip(res.recommendation?.coachTip || "");
+      setAiCustomSteps(res.recommendation?.steps || null);
+      setTimeMode("custom");
       setBookedResult(null);
     } catch {}
     setAiBusy(false);
@@ -588,10 +592,17 @@ export function TurnSimulator({
               </div>
             </div>
 
+            {aiCoachTip && (
+              <div className="gemini-tip-box">
+                <span className="small-caps-label">СОВЕТ ИНСТРУКТОРА (GEMINI AI)</span>
+                <p>{aiCoachTip}</p>
+              </div>
+            )}
+
             <div className="pass-timeline">
               <span className="small-caps-label">КАК ПРОЙДЁТ ВАШЕ ЗАНЯТИЕ</span>
               <ul>
-                {activeExp.steps.map((s) => (
+                {(aiCustomSteps || activeExp.steps).map((s) => (
                   <li key={s}>{s}</li>
                 ))}
               </ul>
