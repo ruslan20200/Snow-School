@@ -206,19 +206,19 @@ export function openSchoolDb(filePath) {
       VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())
     `);
     insUser.run(
-      "admin@snow-school.kz",
+      process.env.ADMIN_EMAIL || "admin@snow-school.kz",
       "Администратор Школы",
       "+7 777 525 98 85",
-      hashPassword("Admin2026!"),
+      hashPassword(process.env.ADMIN_PASSWORD || "Admin2026!"),
       "admin",
       "snowboard",
       45
     );
     insUser.run(
-      "artur@snow-school.kz",
+      process.env.DISPATCH_EMAIL || "artur@snow-school.kz",
       "Артур Ковалевский",
       "+7 777 525 98 85",
-      hashPassword("Slope2026!"),
+      hashPassword(process.env.DISPATCH_PASSWORD || "Slope2026!"),
       "dispatcher",
       "snowboard",
       55

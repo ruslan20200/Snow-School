@@ -31,14 +31,19 @@ function readJson(req, maxBytes = 32768) {
   });
 }
 
-export function startApi({ port = 4320, dataDir } = {}) {
+export function createApiHandler({ dataDir } = {}) {
   const resolvedDir =
-    dataDir || fileURLToPath(new URL("../data", import.meta.url));
+    dataDir ||
+    process.env.SNOW_DATA ||
+    fileURLToPath(new URL("../data", import.meta.url));
   mkdirSync(resolvedDir, { recursive: true });
 
   const store = openSchoolDb(join(resolvedDir, "almaty-snow-school.sqlite"));
 
-  const server = createServer(async (req, res) => {
+  async function handleApi(req, res) {
+    const isSecure =
+      req.headers["x-forwarded-proto"] === "https" || Boolean(req.socket?.encrypted);
+
     const send = (status, body, extraHeaders = {}) => {
       res.writeHead(status, {
         "Content-Type": "application/json; charset=utf-8",
@@ -46,6 +51,11 @@ export function startApi({ port = 4320, dataDir } = {}) {
         ...extraHeaders,
       });
       res.end(JSON.stringify(body));
+    };
+
+    const makeCookie = (token) => {
+      const base = buildSessionCookie(token);
+      return isSecure ? `${base}; Secure` : base;
     };
 
     try {
@@ -106,7 +116,7 @@ export function startApi({ port = 4320, dataDir } = {}) {
         return send(
           200,
           { user: result.user },
-          { "Set-Cookie": buildSessionCookie(result.token) }
+          { "Set-Cookie": makeCookie(result.token) }
         );
       }
 
@@ -117,13 +127,13 @@ export function startApi({ port = 4320, dataDir } = {}) {
         return send(
           201,
           { user: result.user },
-          { "Set-Cookie": buildSessionCookie(result.token) }
+          { "Set-Cookie": makeCookie(result.token) }
         );
       }
 
       if (path === "/api/auth/logout" && req.method === "POST") {
         store.logoutSession(cookies.snow_sid);
-        return send(200, { ok: true }, { "Set-Cookie": buildSessionCookie("") });
+        return send(200, { ok: true }, { "Set-Cookie": makeCookie("") });
       }
 
       // 3. Authenticated Student Account (/api/account/*)
@@ -151,7 +161,7 @@ export function startApi({ port = 4320, dataDir } = {}) {
         return send(404, { error: "Маршрут кабинета не найден" });
       }
 
-      // 4. Dispatcher & Instructor Role (/api/dispatch/* — requires dispatcher OR admin)
+      // 4. Dispatcher & Instructor Role (/api/dispatch/*)
       if (path.startsWith("/api/dispatch")) {
         if (!currentUser) {
           return send(401, { error: "Требуется авторизация сотрудника" });
@@ -190,7 +200,7 @@ export function startApi({ port = 4320, dataDir } = {}) {
         return send(404, { error: "Неизвестный маршрут пульта" });
       }
 
-      // 5. Strict Admin-Only Endpoints (/api/admin/* — requires role === 'admin')
+      // 5. Strict Admin-Only Endpoints (/api/admin/*)
       if (path.startsWith("/api/admin")) {
         if (!currentUser) {
           return send(401, { error: "Требуется вход администратора" });
@@ -247,10 +257,19 @@ export function startApi({ port = 4320, dataDir } = {}) {
     } catch (err) {
       return send(500, { error: "Ошибка сервера: " + err.message });
     }
-  });
+  }
 
-  server.on("close", () => store.close());
-  server.listen(port, "127.0.0.1");
+  return {
+    handleApi,
+    close: () => store.close(),
+  };
+}
+
+export function startApi({ port = 4320, host = "127.0.0.1", dataDir } = {}) {
+  const { handleApi, close } = createApiHandler({ dataDir });
+  const server = createServer(handleApi);
+  server.on("close", close);
+  server.listen(port, host);
   return server;
 }
 
