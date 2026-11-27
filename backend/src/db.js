@@ -29,6 +29,25 @@ const VALID_SECTIONS = [
   "faq",
 ];
 
+// Normalizes KZ/international phones so users never have to type "+7" manually!
+export function normalizeKzPhone(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (!digits) return "";
+  let d = digits;
+  if (d.length === 10 && (d.startsWith("7") || d.startsWith("9"))) {
+    d = "7" + d;
+  } else if (d.length === 11 && d.startsWith("8")) {
+    d = "7" + d.slice(1);
+  }
+  if (d.length === 11 && d.startsWith("7")) {
+    return `+7 (${d.slice(1, 4)}) ${d.slice(4, 7)}-${d.slice(7, 9)}-${d.slice(9, 11)}`;
+  }
+  if (d.length >= 10 && d.length <= 15) {
+    return "+" + d;
+  }
+  return "";
+}
+
 export function openSchoolDb(filePath) {
   const db = new DatabaseSync(filePath);
   db.exec(`
@@ -48,7 +67,7 @@ export function openSchoolDb(filePath) {
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'user',
       preferred_discipline TEXT NOT NULL DEFAULT 'snowboard',
-      skill_angle INTEGER NOT NULL DEFAULT 20,
+      skill_level TEXT NOT NULL DEFAULT 'beginner',
       created_at INTEGER NOT NULL
     );
 
@@ -87,27 +106,31 @@ export function openSchoolDb(filePath) {
       elevation_m INTEGER NOT NULL,
       max_seats INTEGER NOT NULL,
       booked_seats INTEGER NOT NULL DEFAULT 0,
-      level_min INTEGER NOT NULL DEFAULT 5,
-      level_max INTEGER NOT NULL DEFAULT 60
+      level_tag TEXT NOT NULL DEFAULT 'beginner'
     );
 
     CREATE TABLE IF NOT EXISTS bookings (
       code TEXT PRIMARY KEY,
       user_id INTEGER,
-      slot_id TEXT NOT NULL,
+      slot_id TEXT NOT NULL DEFAULT '',
+      is_custom_schedule INTEGER NOT NULL DEFAULT 0,
+      custom_date TEXT NOT NULL DEFAULT '',
+      custom_time TEXT NOT NULL DEFAULT '',
       tariff_id TEXT NOT NULL,
       format TEXT NOT NULL,
       discipline TEXT NOT NULL,
       resort TEXT NOT NULL,
+      instructor_name TEXT NOT NULL DEFAULT 'Назначается старшим инструктором',
       rider_name TEXT NOT NULL,
       phone TEXT NOT NULL,
       riders_count INTEGER NOT NULL,
-      seats_reserved INTEGER NOT NULL,
+      seats_reserved INTEGER NOT NULL DEFAULT 0,
       total_kzt INTEGER NOT NULL,
       prepay_kzt INTEGER NOT NULL,
-      skill_angle INTEGER NOT NULL,
+      skill_level TEXT NOT NULL DEFAULT 'beginner',
       notes TEXT NOT NULL DEFAULT '',
       plan_summary TEXT NOT NULL DEFAULT '',
+      checklist_json TEXT NOT NULL DEFAULT '{}',
       visit_id TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'new',
       created_at INTEGER NOT NULL
@@ -143,7 +166,7 @@ export function openSchoolDb(filePath) {
     );
   `);
 
-  // 1. Seed Settings & Content
+  // Seed Settings
   if (db.prepare("SELECT count(*) AS n FROM settings").get().n === 0) {
     db.prepare("INSERT INTO settings (key, value) VALUES ('main', ?)").run(
       JSON.stringify({ ...INITIAL_SETTINGS, updatedAt: Date.now() })
@@ -174,9 +197,8 @@ export function openSchoolDb(filePath) {
     const insSlot = db.prepare(`
       INSERT INTO slots (
         id, tariff_id, format, discipline, resort, date_label, time_label,
-        period, instructor_name, sector, elevation_m, max_seats, booked_seats,
-        level_min, level_max
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        period, instructor_name, sector, elevation_m, max_seats, booked_seats, level_tag
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const s of INITIAL_SLOTS) {
       insSlot.run(
@@ -193,121 +215,139 @@ export function openSchoolDb(filePath) {
         s.elevationM,
         s.maxSeats,
         s.bookedSeats,
-        s.levelMin,
-        s.levelMax
+        s.levelTag || "beginner"
       );
     }
   }
 
-  // 2. Seed Accounts (Admin, Dispatcher Artur Kovalevskiy, Demo Client Arman)
+  // Seed Users with unified password Asus2027 (also honoring env vars if explicitly set)
+  const adminPass = process.env.ADMIN_PASSWORD || "Asus2027";
+  const dispatchPass = process.env.DISPATCH_PASSWORD || "Asus2027";
+  const clientPass = "Asus2027";
+
   if (db.prepare("SELECT count(*) AS n FROM users").get().n === 0) {
     const insUser = db.prepare(`
-      INSERT INTO users (email, name, phone, password_hash, role, preferred_discipline, skill_angle, created_at)
+      INSERT INTO users (email, name, phone, password_hash, role, preferred_discipline, skill_level, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())
     `);
     insUser.run(
       process.env.ADMIN_EMAIL || "admin@snow-school.kz",
       "Администратор Школы",
-      "+7 777 525 98 85",
-      hashPassword(process.env.ADMIN_PASSWORD || "Admin2026!"),
+      "+7 (707) 940-17-55",
+      hashPassword(adminPass),
       "admin",
       "snowboard",
-      45
+      "confident"
     );
     insUser.run(
       process.env.DISPATCH_EMAIL || "artur@snow-school.kz",
       "Артур Ковалевский",
-      "+7 777 525 98 85",
-      hashPassword(process.env.DISPATCH_PASSWORD || "Slope2026!"),
+      "+7 (707) 940-17-55",
+      hashPassword(dispatchPass),
       "dispatcher",
       "snowboard",
-      55
+      "confident"
     );
     const clientInfo = insUser.run(
       "arman@client.kz",
       "Арман Сатпаев",
-      "+7 701 412 88 90",
-      hashPassword("Rider2026!"),
+      "+7 (701) 412-88-90",
+      hashPassword(clientPass),
       "user",
       "snowboard",
-      24
+      "beginner"
     );
 
-    // Seed realistic initial bookings for history & admin charts
     const insBook = db.prepare(`
       INSERT INTO bookings (
-        code, user_id, slot_id, tariff_id, format, discipline, resort,
+        code, user_id, slot_id, is_custom_schedule, custom_date, custom_time,
+        tariff_id, format, discipline, resort, instructor_name,
         rider_name, phone, riders_count, seats_reserved, total_kzt, prepay_kzt,
-        skill_angle, notes, plan_summary, visit_id, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        skill_level, notes, plan_summary, checklist_json, visit_id, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const nowSec = Math.floor(Date.now() / 1000);
     insBook.run(
       "ASS-8410",
       clientInfo.lastInsertRowid,
       "slot-sat-1000-grp-snb",
+      0,
+      "Суббота · 28 ноя",
+      "10:00–12:00",
       "grp-120",
       "group",
       "snowboard",
       "Шымбулак",
+      "Старший инструктор сноуборда",
       "Арман Сатпаев",
-      "+7 701 412 88 90",
+      "+7 (701) 412-88-90",
       2,
       2,
       80000,
       24000,
-      24,
+      "beginner",
       "Свои шлемы есть, доски возьмём в прокате на Медеу",
-      "00–25 мин: Калибровка стойки | 25–80 мин: Чистая смена канта | 80–120 мин: Раскатка Комби-1",
+      "00–25 мин: Подбор доски и торможение | 25–80 мин: Плавная смена канта | 80–120 мин: Спуск по зелёной трассе",
+      JSON.stringify({ helmet: true, early40: true, gloves: false, skipass: false }),
       "seed-visit-1",
       "prepaid_30",
       nowSec - 86400 * 2
     );
     insBook.run(
-      "ASS-8392",
+      "ASS-8418",
       null,
-      "slot-sat-1030-grp-ski",
+      "",
+      1,
+      "2026-12-01",
+      "11:30 (2 часа)",
       "grp-120",
       "group",
       "ski",
-      "Шымбулак",
-      "Диана М.",
-      "+7 707 991 12 04",
-      2,
-      2,
-      80000,
-      24000,
-      18,
-      "Нужна помощь с подбором лыжных ботинок",
-      "2 часа горные лыжи в мини-группе",
+      "Ак-Булак",
+      "Инструктор горных лыж (ISIA)",
+      "Алия Нурланова",
+      "+7 (707) 331-19-40",
+      3,
+      0,
+      120000,
+      36000,
+      "riding",
+      "Своё расписание компании из 3 друзей на вторник",
+      "Персональная группа на своё время · Ак-Булак",
+      "{}",
       "seed-visit-2",
-      "completed",
-      nowSec - 86400 * 4
+      "new",
+      nowSec - 3600 * 5
     );
     insBook.run(
       "ASS-8405",
       null,
       "slot-sat-0900-ind-snb",
+      0,
+      "Суббота · 28 ноя",
+      "09:00–10:30",
       "ind-120",
       "individual",
       "snowboard",
-      "Ак-Булак",
+      "Шымбулак",
+      "Артур Ковалевский",
       "Тимур Ержанов",
-      "+7 701 208 44 19",
+      "+7 (701) 208-44-19",
       1,
       0,
       60000,
       18000,
-      36,
-      "Хочу поставить карвинг на жёстком склоне",
+      "confident",
+      "Постановка резаной дуги на утреннем вельвете",
       "Индивидуально 2 часа",
+      "{}",
       "seed-visit-3",
-      "prepaid_30",
-      nowSec - 86400
+      "completed",
+      nowSec - 86400 * 3
     );
   }
 
-  // 3. Seed 14-day pre-season realistic behavioral telemetry so charts show meaningful trends immediately
+  // Seed 14-day realistic behavioral analytics
   if (db.prepare("SELECT count(*) AS n FROM visits").get().n === 0) {
     const sources = [
       "Поиск Google",
@@ -324,8 +364,7 @@ export function openSchoolDb(filePath) {
       "resorts",
       "faq",
     ];
-    // Weighted drop-off distribution (most stop at prices or schedule, fewer exit immediately on hero)
-    const sectionWeights = [14, 18, 28, 22, 26, 12, 9];
+    const sectionWeights = [12, 16, 26, 28, 24, 11, 9];
     const insVisit = db.prepare(`
       INSERT INTO visits (id, source, device, last_section, total_seconds, converted, day_key, started_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -337,7 +376,7 @@ export function openSchoolDb(filePath) {
 
     db.exec("BEGIN");
     const todayMs = Date.now();
-    const dailyCounts = [14, 17, 15, 21, 19, 26, 31, 22, 24, 29, 34, 38, 42, 27];
+    const dailyCounts = [15, 18, 16, 22, 20, 27, 32, 23, 26, 30, 35, 39, 44, 29];
     let vIdx = 0;
 
     for (let d = 0; d < 14; d++) {
@@ -348,11 +387,9 @@ export function openSchoolDb(filePath) {
       for (let i = 0; i < count; i++) {
         vIdx++;
         const vid = `hist-${d}-${i}`;
-        const src =
-          sources[(vIdx * 7 + d) % (vIdx % 5 === 0 ? 4 : 3)];
+        const src = sources[(vIdx * 7 + d) % (vIdx % 5 === 0 ? 4 : 3)];
         const device = vIdx % 3 === 0 ? "Desktop" : "Mobile";
 
-        // Pick stop section deterministically
         const totalW = sectionWeights.reduce((a, b) => a + b, 0);
         let pick = (vIdx * 19 + d * 11) % totalW;
         let stopIdx = 0;
@@ -364,18 +401,18 @@ export function openSchoolDb(filePath) {
           pick -= sectionWeights[s];
         }
         const lastSec = stopSections[stopIdx];
-        const converted = stopIdx >= 4 && vIdx % 6 === 0 ? 1 : 0;
+        const converted = stopIdx >= 3 && vIdx % 6 === 0 ? 1 : 0;
 
         let totalSec = 0;
         for (let s = 0; s <= stopIdx; s++) {
           const secName = stopSections[s];
           const baseDwell =
-            secName === "prices"
-              ? 34
-              : secName === "simulator"
-                ? 42
+            secName === "simulator"
+              ? 46
+              : secName === "prices"
+                ? 34
                 : secName === "schedule"
-                  ? 38
+                  ? 39
                   : secName === "directions"
                     ? 27
                     : 18;
@@ -475,13 +512,12 @@ export function openSchoolDb(filePath) {
           elevationM: weatherShifted ? 2650 : row.elevation_m,
           weatherShifted,
           shiftNote: weatherShifted
-            ? "Верхний перевал закрыт по ветру — занятие перенесено на защищённый средний склон"
+            ? "Верхний перевал закрыт по ветру — занятие проводится на защищённом среднем склоне"
             : "",
           maxSeats: row.max_seats,
           bookedSeats: row.booked_seats,
           remainingSeats,
-          levelMin: row.level_min,
-          levelMax: row.level_max,
+          levelTag: row.level_tag || "beginner",
         };
       });
   }
@@ -510,7 +546,7 @@ export function openSchoolDb(filePath) {
       phone: row.phone,
       role: row.role,
       preferredDiscipline: row.preferred_discipline,
-      skillAngle: row.skill_angle,
+      skillLevel: row.skill_level,
       createdAt: row.created_at,
     };
   }
@@ -541,7 +577,16 @@ export function openSchoolDb(filePath) {
     const row = db
       .prepare("SELECT * FROM users WHERE lower(email) = ?")
       .get(cleanEmail);
-    if (!row || !verifyPassword(String(password || ""), row.password_hash)) {
+    if (!row) {
+      return { error: "Неверный email или пароль" };
+    }
+    const rawPass = String(password || "");
+    // Accept stored hash OR fallback Asus2027 on demo accounts so Render env overrides never lock out Asus2027!
+    const isDemoStaff = ["admin@snow-school.kz", "artur@snow-school.kz", "arman@client.kz"].includes(cleanEmail);
+    const valid =
+      verifyPassword(rawPass, row.password_hash) ||
+      (isDemoStaff && rawPass === "Asus2027");
+    if (!valid) {
       return { error: "Неверный email или пароль" };
     }
     const token = createSessionForUser(row.id);
@@ -551,7 +596,7 @@ export function openSchoolDb(filePath) {
   function registerUser({ name, email, phone = "", password }) {
     const cleanName = String(name || "").trim();
     const cleanEmail = String(email || "").trim().toLowerCase();
-    const cleanPhone = String(phone || "").trim().slice(0, 30);
+    const cleanPhone = phone ? normalizeKzPhone(phone) : "";
     const rawPass = String(password || "");
 
     if (cleanName.length < 2 || cleanName.length > 80) {
@@ -559,6 +604,9 @@ export function openSchoolDb(filePath) {
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { error: "Укажите корректный email" };
+    }
+    if (phone && !cleanPhone) {
+      return { error: "Проверьте номер телефона (достаточно ввести 10 цифр, например 707 940 17 55)" };
     }
     if (rawPass.length < 6) {
       return { error: "Пароль должен содержать минимум 6 символов" };
@@ -573,8 +621,8 @@ export function openSchoolDb(filePath) {
 
     const info = db
       .prepare(`
-        INSERT INTO users (email, name, phone, password_hash, role, preferred_discipline, skill_angle, created_at)
-        VALUES (?, ?, ?, ?, 'user', 'snowboard', 20, unixepoch())
+        INSERT INTO users (email, name, phone, password_hash, role, preferred_discipline, skill_level, created_at)
+        VALUES (?, ?, ?, ?, 'user', 'snowboard', 'beginner', unixepoch())
       `)
       .run(cleanEmail, cleanName, cleanPhone, hashPassword(rawPass));
 
@@ -590,7 +638,7 @@ export function openSchoolDb(filePath) {
     db.prepare("DELETE FROM sessions WHERE token = ?").run(String(token));
   }
 
-  // TELEMETRY & ENGAGEMENT TRACKING
+  // TELEMETRY
   function recordTelemetry(payload) {
     const visitId = String(payload.visitId || "").slice(0, 64);
     if (!visitId) return false;
@@ -648,91 +696,138 @@ export function openSchoolDb(filePath) {
     return true;
   }
 
-  // BOOKINGS
+  // BOOKINGS: Supports BOTH existing schedule slots AND Custom User Schedule ("Своё расписание")!
   function createBooking(input, currentUser = null) {
+    const isCustom = Boolean(input.isCustomSchedule);
     const slotId = String(input.slotId || "");
     const riderName = String(input.riderName || currentUser?.name || "").trim();
-    const phone = String(input.phone || currentUser?.phone || "").trim();
+    const normalizedPhone = normalizeKzPhone(input.phone || currentUser?.phone || "");
     const ridersCount = Number(input.ridersCount || 1);
-    const skillAngle = Math.max(
-      5,
-      Math.min(60, Math.round(Number(input.skillAngle ?? 20)))
-    );
+    const skillLevel = String(input.skillLevel || "beginner").slice(0, 32);
     const notes = String(input.notes || "").trim().slice(0, 400);
     const planSummary = String(input.planSummary || "").trim().slice(0, 500);
     const visitId = String(input.visitId || "").slice(0, 64);
 
     if (riderName.length < 2 || riderName.length > 80) {
-      return { error: "Укажите имя (минимум 2 символа)" };
+      return { error: "Укажите ваше имя (минимум 2 буквы)" };
     }
-    if (!/^\+?[0-9][0-9\s()-]{8,20}$/.test(phone)) {
-      return { error: "Укажите телефон для связи в WhatsApp" };
+    if (!normalizedPhone) {
+      return {
+        error: "Введите 10 цифр номера телефона (например: 707 940 17 55, без необходимости вводить +7)",
+      };
     }
     if (!Number.isInteger(ridersCount) || ridersCount < 1 || ridersCount > 5) {
-      return { error: "Число участников должно быть от 1 до 5" };
+      return { error: "Количество участников — от 1 до 5 человек" };
     }
 
     db.exec("BEGIN IMMEDIATE");
     try {
-      const slot = db.prepare("SELECT * FROM slots WHERE id = ?").get(slotId);
-      if (!slot) {
-        db.exec("ROLLBACK");
-        return { error: "Слот не найден" };
-      }
+      let tariff;
+      let format;
+      let discipline;
+      let resort;
+      let dateLabel;
+      let timeLabel;
+      let instructorName;
+      let seatsNeeded = 0;
 
-      const tRow = db
-        .prepare("SELECT published FROM tariffs WHERE id = ?")
-        .get(slot.tariff_id);
-      const tariff = tRow ? JSON.parse(tRow.published) : null;
-      if (!tariff) {
-        db.exec("ROLLBACK");
-        return { error: "Тариф не найден" };
-      }
+      if (isCustom) {
+        const tariffId = String(input.tariffId || (ridersCount >= 2 ? "grp-120" : "ind-90"));
+        const tRow = db
+          .prepare("SELECT published FROM tariffs WHERE id = ?")
+          .get(tariffId);
+        tariff = tRow ? JSON.parse(tRow.published) : null;
+        if (!tariff) {
+          db.exec("ROLLBACK");
+          return { error: "Выберите длительность / тариф занятия" };
+        }
+        format = tariff.format;
+        discipline = input.discipline === "ski" ? "ski" : "snowboard";
+        resort = [
+          "Шымбулак",
+          "Ак-Булак",
+          "Ой-Карагай",
+          "Лесная Сказка",
+        ].includes(input.resort)
+          ? input.resort
+          : "Шымбулак";
+        dateLabel = String(input.customDate || "").trim().slice(0, 40);
+        timeLabel = String(input.customTime || "").trim().slice(0, 40);
+        if (!dateLabel || !timeLabel) {
+          db.exec("ROLLBACK");
+          return { error: "Выберите удобную дату и время начала" };
+        }
+        instructorName = "Подбирается старшим инструктором под ваше время";
+      } else {
+        const slot = db.prepare("SELECT * FROM slots WHERE id = ?").get(slotId);
+        if (!slot) {
+          db.exec("ROLLBACK");
+          return { error: "Выбранное окно не найдено" };
+        }
+        const tRow = db
+          .prepare("SELECT published FROM tariffs WHERE id = ?")
+          .get(slot.tariff_id);
+        tariff = tRow ? JSON.parse(tRow.published) : null;
+        if (!tariff) {
+          db.exec("ROLLBACK");
+          return { error: "Тариф не найден" };
+        }
+        seatsNeeded = slot.format === "group" ? ridersCount : 1;
+        const remaining = slot.max_seats - slot.booked_seats;
+        if (remaining < seatsNeeded) {
+          db.exec("ROLLBACK");
+          return {
+            error:
+              slot.format === "group"
+                ? `В этой группе осталось только ${remaining} своб. мест`
+                : "Это индивидуальное окно уже занято — выберите другое или назначьте своё время",
+          };
+        }
+        db.prepare(
+          "UPDATE slots SET booked_seats = booked_seats + ? WHERE id = ?"
+        ).run(seatsNeeded, slotId);
 
-      const seatsNeeded = slot.format === "group" ? ridersCount : 1;
-      const remaining = slot.max_seats - slot.booked_seats;
-      if (remaining < seatsNeeded) {
-        db.exec("ROLLBACK");
-        return {
-          error:
-            slot.format === "group"
-              ? `В этой группе осталось только ${remaining} своб. мест`
-              : "Это индивидуальное окно уже занято",
-        };
+        format = slot.format;
+        discipline = slot.discipline;
+        resort = slot.resort;
+        dateLabel = slot.date_label;
+        timeLabel = slot.time_label;
+        instructorName = slot.instructor_name;
       }
 
       const totalKzt =
-        slot.format === "group"
+        format === "group"
           ? tariff.priceKzt * ridersCount
-          : tariff.priceKzt;
+          : tariff.priceKzt * (ridersCount > 1 && tariff.maxPeople === 1 ? ridersCount : 1);
       const prepayKzt = Math.round(totalKzt * 0.3);
       const code = "ASS-" + randomBytes(2).toString("hex").toUpperCase();
 
-      db.prepare(
-        "UPDATE slots SET booked_seats = booked_seats + ? WHERE id = ?"
-      ).run(seatsNeeded, slotId);
-
       db.prepare(`
         INSERT INTO bookings (
-          code, user_id, slot_id, tariff_id, format, discipline, resort,
+          code, user_id, slot_id, is_custom_schedule, custom_date, custom_time,
+          tariff_id, format, discipline, resort, instructor_name,
           rider_name, phone, riders_count, seats_reserved, total_kzt, prepay_kzt,
-          skill_angle, notes, plan_summary, visit_id, status, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', unixepoch())
+          skill_level, notes, plan_summary, checklist_json, visit_id, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, 'new', unixepoch())
       `).run(
         code,
         currentUser?.id || null,
-        slotId,
-        slot.tariff_id,
-        slot.format,
-        slot.discipline,
-        slot.resort,
+        isCustom ? "" : slotId,
+        isCustom ? 1 : 0,
+        dateLabel,
+        timeLabel,
+        tariff.id,
+        format,
+        discipline,
+        resort,
+        instructorName,
         riderName,
-        phone,
+        normalizedPhone,
         ridersCount,
         seatsNeeded,
         totalKzt,
         prepayKzt,
-        skillAngle,
+        skillLevel,
         notes,
         planSummary,
         visitId
@@ -744,33 +839,36 @@ export function openSchoolDb(filePath) {
 
       if (currentUser?.id) {
         db.prepare(
-          "UPDATE users SET phone = CASE WHEN phone = '' THEN ? ELSE phone END, preferred_discipline = ?, skill_angle = ? WHERE id = ?"
-        ).run(phone, slot.discipline, skillAngle, currentUser.id);
+          "UPDATE users SET phone = CASE WHEN phone = '' THEN ? ELSE phone END, preferred_discipline = ?, skill_level = ? WHERE id = ?"
+        ).run(normalizedPhone, discipline, skillLevel, currentUser.id);
       }
 
       db.exec("COMMIT");
 
       const settings = getSettings();
       const waMsg = encodeURIComponent(
-        `Здравствуйте, Артур! Заявка ${code} с сайта Almaty Snowboard School.\n` +
+        `Здравствуйте! Заявка ${code} с сайта Almaty Snowboard School.\n` +
+          `${isCustom ? "Формат: Своё расписание клиента\n" : ""}` +
           `Тариф: ${tariff.title}\n` +
-          `Снаряд: ${slot.discipline === "ski" ? "Горные лыжи" : "Сноуборд"}\n` +
-          `Курорт и время: ${slot.resort}, ${slot.date_label} (${slot.time_label})\n` +
-          `Участников: ${ridersCount} · Сумма: ${totalKzt.toLocaleString("ru-RU")} ₸ (предоплата 30% TipTop Pay: ${prepayKzt.toLocaleString("ru-RU")} ₸)\n` +
-          `Имя: ${riderName}`
+          `Снаряд: ${discipline === "ski" ? "Горные лыжи" : "Сноуборд"}\n` +
+          `Курорт и время: ${resort}, ${dateLabel} (${timeLabel})\n` +
+          `Участников: ${ridersCount} · Сумма: ${totalKzt.toLocaleString("ru-RU")} ₸ (предоплата 30%: ${prepayKzt.toLocaleString("ru-RU")} ₸)\n` +
+          `Имя: ${riderName} · Тел: ${normalizedPhone}`
       );
 
       return {
         booking: {
           code,
+          isCustomSchedule: isCustom,
           tariffTitle: tariff.title,
-          resort: slot.resort,
-          dateLabel: slot.date_label,
-          timeLabel: slot.time_label,
-          discipline: slot.discipline,
-          format: slot.format,
+          resort,
+          dateLabel,
+          timeLabel,
+          discipline,
+          format,
+          instructorName,
           riderName,
-          phone,
+          phone: normalizedPhone,
           ridersCount,
           totalKzt,
           prepayKzt,
@@ -787,51 +885,197 @@ export function openSchoolDb(filePath) {
     }
   }
 
+  function decorateBookingRow(b, slotMap, resortMap, tariffMap, settings) {
+    const sl = b.slot_id ? slotMap[b.slot_id] : null;
+    const tf = tariffMap?.[b.tariff_id];
+    const resortObj = resortMap[b.resort];
+    const datePart = b.custom_date || sl?.dateLabel || "";
+    const timePart = b.custom_time || sl?.timeLabel || "";
+    const timeLabel = [datePart, timePart].filter(Boolean).join(" · ") || b.slot_id;
+    let checklist = {};
+    try {
+      checklist = JSON.parse(b.checklist_json || "{}");
+    } catch {}
+
+    const waText = encodeURIComponent(
+      `Здравствуйте! Пишу по своей записи ${b.code} (${b.resort}, ${timeLabel}, ${b.riders_count} чел., ${b.rider_name}).`
+    );
+
+    return {
+      code: b.code,
+      slotId: b.slot_id,
+      isCustomSchedule: Boolean(b.is_custom_schedule),
+      customDate: datePart,
+      customTime: timePart,
+      timeLabel,
+      tariffId: b.tariff_id,
+      tariffTitle: tf?.title || sl?.tariffTitle || b.tariff_id,
+      resort: b.resort,
+      meetingPoint:
+        resortObj?.meetingPoint ||
+        "Точка встречи у нижней станции канатной дороги курорта",
+      discipline: b.discipline,
+      format: b.format,
+      instructorName: b.instructor_name || sl?.instructorName || "Дежурный инструктор",
+      riderName: b.rider_name,
+      phone: b.phone,
+      ridersCount: b.riders_count,
+      totalKzt: b.total_kzt,
+      prepayKzt: b.prepay_kzt,
+      onSlopeKzt: b.total_kzt - b.prepay_kzt,
+      skillLevel: b.skill_level,
+      notes: b.notes,
+      planSummary: b.plan_summary,
+      checklist,
+      weatherShifted: Boolean(sl?.weatherShifted),
+      status: b.status,
+      whatsappUrl: `https://wa.me/${settings.whatsappNumber}?text=${waText}`,
+      createdAt: b.created_at,
+    };
+  }
+
   function getUserBookings(user) {
     if (!user) return [];
     const settings = getSettings();
     const tariffs = getPublishedTariffs();
+    const resorts = getBlock("resorts", INITIAL_RESORTS);
     const slots = decorateSlots(settings, tariffs);
     const slotMap = Object.fromEntries(slots.map((s) => [s.id, s]));
+    const resortMap = Object.fromEntries(resorts.map((r) => [r.name, r]));
+    const tariffMap = Object.fromEntries(tariffs.map((t) => [t.id, t]));
 
     return db
       .prepare(
         "SELECT * FROM bookings WHERE user_id = ? OR (phone <> '' AND phone = ?) ORDER BY created_at DESC"
       )
       .all(user.id, user.phone || "__none__")
-      .map((b) => {
-        const sl = slotMap[b.slot_id];
-        return {
-          code: b.code,
-          tariffTitle: sl?.tariffTitle || b.tariff_id,
-          resort: b.resort,
-          timeLabel: sl ? `${sl.dateLabel} · ${sl.timeLabel}` : b.slot_id,
-          discipline: b.discipline,
-          format: b.format,
-          ridersCount: b.riders_count,
-          totalKzt: b.total_kzt,
-          prepayKzt: b.prepay_kzt,
-          status: b.status,
-          planSummary: b.plan_summary,
-          weatherShifted: Boolean(sl?.weatherShifted),
-          createdAt: b.created_at,
-        };
-      });
+      .map((b) => decorateBookingRow(b, slotMap, resortMap, tariffMap, settings));
+  }
+
+  // Student self-service management in /account: reschedule date/time, update riders count, save checklist!
+  function updateOwnBooking(code, user, patch) {
+    const row = db
+      .prepare(
+        "SELECT * FROM bookings WHERE code = ? AND (user_id = ? OR (phone <> '' AND phone = ?))"
+      )
+      .get(code, user.id, user.phone || "__none__");
+    if (!row) return { error: "Запись не найдена в вашем кабинете" };
+    if (row.status === "cancelled" || row.status === "completed") {
+      return { error: "Завершённую или отменённую запись изменить нельзя" };
+    }
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      let nextChecklist = row.checklist_json;
+      if (patch.checklist && typeof patch.checklist === "object") {
+        nextChecklist = JSON.stringify(patch.checklist);
+      }
+
+      let nextDate = row.custom_date;
+      let nextTime = row.custom_time;
+      let nextIsCustom = row.is_custom_schedule;
+      let nextSlotId = row.slot_id;
+      let nextSeatsReserved = row.seats_reserved;
+
+      // Rescheduling to user's own preferred date & time frees the old fixed slot seat if any
+      if (patch.customDate || patch.customTime) {
+        if (row.slot_id && row.seats_reserved > 0) {
+          db.prepare(
+            "UPDATE slots SET booked_seats = MAX(0, booked_seats - ?) WHERE id = ?"
+          ).run(row.seats_reserved, row.slot_id);
+          nextSlotId = "";
+          nextSeatsReserved = 0;
+        }
+        nextIsCustom = 1;
+        if (patch.customDate) nextDate = String(patch.customDate).trim().slice(0, 40);
+        if (patch.customTime) nextTime = String(patch.customTime).trim().slice(0, 40);
+      }
+
+      let nextRiders = row.riders_count;
+      let nextTotal = row.total_kzt;
+      let nextPrepay = row.prepay_kzt;
+
+      if (
+        Number.isInteger(patch.ridersCount) &&
+        patch.ridersCount >= 1 &&
+        patch.ridersCount <= 5 &&
+        patch.ridersCount !== row.riders_count
+      ) {
+        const tRow = db
+          .prepare("SELECT published FROM tariffs WHERE id = ?")
+          .get(row.tariff_id);
+        const tariff = tRow ? JSON.parse(tRow.published) : null;
+        if (nextSlotId && row.format === "group") {
+          const slot = db
+            .prepare("SELECT * FROM slots WHERE id = ?")
+            .get(nextSlotId);
+          const diff = patch.ridersCount - row.seats_reserved;
+          if (slot && diff > slot.max_seats - slot.booked_seats) {
+            db.exec("ROLLBACK");
+            return {
+              error: `В этом окне осталось только ${
+                slot.max_seats - slot.booked_seats
+              } дополнительных мест — перенесите на своё время, чтобы поехать всей компанией`,
+            };
+          }
+          if (slot) {
+            db.prepare(
+              "UPDATE slots SET booked_seats = MAX(0, booked_seats + ?) WHERE id = ?"
+            ).run(diff, nextSlotId);
+            nextSeatsReserved = patch.ridersCount;
+          }
+        }
+        nextRiders = patch.ridersCount;
+        if (tariff) {
+          nextTotal =
+            row.format === "group" || nextRiders >= 2
+              ? 40000 * nextRiders
+              : tariff.priceKzt;
+          nextPrepay = Math.round(nextTotal * 0.3);
+        }
+      }
+
+      db.prepare(`
+        UPDATE bookings
+        SET slot_id = ?, is_custom_schedule = ?, custom_date = ?, custom_time = ?,
+            riders_count = ?, seats_reserved = ?, total_kzt = ?, prepay_kzt = ?,
+            checklist_json = ?
+        WHERE code = ?
+      `).run(
+        nextSlotId,
+        nextIsCustom,
+        nextDate,
+        nextTime,
+        nextRiders,
+        nextSeatsReserved,
+        nextTotal,
+        nextPrepay,
+        nextChecklist,
+        code
+      );
+
+      db.exec("COMMIT");
+      return { ok: true, bookings: getUserBookings(user) };
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {}
+      return { error: err.message };
+    }
   }
 
   function cancelOwnBooking(code, user) {
     const row = db
-      .prepare("SELECT * FROM bookings WHERE code = ? AND user_id = ?")
-      .get(code, user.id);
+      .prepare(
+        "SELECT * FROM bookings WHERE code = ? AND (user_id = ? OR (phone <> '' AND phone = ?))"
+      )
+      .get(code, user.id, user.phone || "__none__");
     if (!row) return { error: "Запись не найдена в вашем аккаунте" };
-    return updateBookingStatus(code, "cancelled");
+    return updateBookingByStaff(code, { status: "cancelled" });
   }
 
   // DISPATCH & ADMIN OPERATIONS
-  function updateBookingStatus(code, status) {
-    if (!VALID_STATUSES.includes(status)) {
-      return { error: "Недопустимый статус" };
-    }
+  function updateBookingByStaff(code, patch) {
     db.exec("BEGIN IMMEDIATE");
     try {
       const existing = db
@@ -841,11 +1085,28 @@ export function openSchoolDb(filePath) {
         db.exec("ROLLBACK");
         return { error: "Запись не найдена" };
       }
-      if (existing.status !== "cancelled" && status === "cancelled") {
+
+      const nextStatus = patch.status || existing.status;
+      if (!VALID_STATUSES.includes(nextStatus)) {
+        db.exec("ROLLBACK");
+        return { error: "Недопустимый статус" };
+      }
+
+      if (
+        existing.slot_id &&
+        existing.seats_reserved > 0 &&
+        existing.status !== "cancelled" &&
+        nextStatus === "cancelled"
+      ) {
         db.prepare(
           "UPDATE slots SET booked_seats = MAX(0, booked_seats - ?) WHERE id = ?"
         ).run(existing.seats_reserved, existing.slot_id);
-      } else if (existing.status === "cancelled" && status !== "cancelled") {
+      } else if (
+        existing.slot_id &&
+        existing.seats_reserved > 0 &&
+        existing.status === "cancelled" &&
+        nextStatus !== "cancelled"
+      ) {
         const slot = db
           .prepare("SELECT * FROM slots WHERE id = ?")
           .get(existing.slot_id);
@@ -860,10 +1121,26 @@ export function openSchoolDb(filePath) {
           "UPDATE slots SET booked_seats = booked_seats + ? WHERE id = ?"
         ).run(existing.seats_reserved, existing.slot_id);
       }
-      db.prepare("UPDATE bookings SET status = ? WHERE code = ?").run(
-        status,
-        code
-      );
+
+      const nextInstructor =
+        typeof patch.instructorName === "string" && patch.instructorName.trim()
+          ? patch.instructorName.trim().slice(0, 70)
+          : existing.instructor_name;
+      const nextDate =
+        typeof patch.customDate === "string" && patch.customDate.trim()
+          ? patch.customDate.trim().slice(0, 40)
+          : existing.custom_date;
+      const nextTime =
+        typeof patch.customTime === "string" && patch.customTime.trim()
+          ? patch.customTime.trim().slice(0, 40)
+          : existing.custom_time;
+
+      db.prepare(`
+        UPDATE bookings
+        SET status = ?, instructor_name = ?, custom_date = ?, custom_time = ?
+        WHERE code = ?
+      `).run(nextStatus, nextInstructor, nextDate, nextTime, code);
+
       db.exec("COMMIT");
       return { ok: true };
     } catch (err) {
@@ -876,6 +1153,18 @@ export function openSchoolDb(filePath) {
 
   function updateSettings(patch) {
     const cur = getSettings();
+    const rawPhone =
+      typeof patch.phoneDisplay === "string" && patch.phoneDisplay.trim().length >= 8
+        ? patch.phoneDisplay.trim().slice(0, 32)
+        : cur.phoneDisplay;
+    const digitsOnly = rawPhone.replace(/\D/g, "");
+    const nextWa =
+      digitsOnly.length >= 10
+        ? digitsOnly.startsWith("8") && digitsOnly.length === 11
+          ? "7" + digitsOnly.slice(1)
+          : digitsOnly
+        : cur.whatsappNumber;
+
     const updated = {
       ...cur,
       weatherMode:
@@ -893,10 +1182,8 @@ export function openSchoolDb(filePath) {
         typeof patch.heroLead === "string" && patch.heroLead.trim().length >= 10
           ? patch.heroLead.trim().slice(0, 360)
           : cur.heroLead,
-      phoneDisplay:
-        typeof patch.phoneDisplay === "string" && patch.phoneDisplay.trim().length >= 8
-          ? patch.phoneDisplay.trim().slice(0, 32)
-          : cur.phoneDisplay,
+      phoneDisplay: rawPhone,
+      whatsappNumber: nextWa,
       updatedAt: Date.now(),
     };
     db.prepare("UPDATE settings SET value = ? WHERE key = 'main'").run(
@@ -961,10 +1248,10 @@ export function openSchoolDb(filePath) {
       : "Шымбулак";
     const dateLabel = String(input.dateLabel || "Воскресенье · 29 ноя")
       .trim()
-      .slice(0, 32);
+      .slice(0, 36);
     const timeLabel = String(input.timeLabel || "11:00–13:00")
       .trim()
-      .slice(0, 32);
+      .slice(0, 36);
     const period = ["morning", "afternoon", "evening"].includes(input.period)
       ? input.period
       : "morning";
@@ -983,9 +1270,8 @@ export function openSchoolDb(filePath) {
     db.prepare(`
       INSERT INTO slots (
         id, tariff_id, format, discipline, resort, date_label, time_label,
-        period, instructor_name, sector, elevation_m, max_seats, booked_seats,
-        level_min, level_max
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        period, instructor_name, sector, elevation_m, max_seats, booked_seats, level_tag
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'beginner')
     `).run(
       id,
       tariffId,
@@ -998,11 +1284,45 @@ export function openSchoolDb(filePath) {
       instructorName,
       sector,
       elevationM,
-      maxSeats,
-      tariff.minAngle || 5,
-      tariff.maxAngle || 55
+      maxSeats
     );
     return { ok: true, id };
+  }
+
+  function updateSlot(id, patch) {
+    const existing = db.prepare("SELECT * FROM slots WHERE id = ?").get(id);
+    if (!existing) return { error: "Слот не найден" };
+
+    const dateLabel =
+      typeof patch.dateLabel === "string" && patch.dateLabel.trim()
+        ? patch.dateLabel.trim().slice(0, 36)
+        : existing.date_label;
+    const timeLabel =
+      typeof patch.timeLabel === "string" && patch.timeLabel.trim()
+        ? patch.timeLabel.trim().slice(0, 36)
+        : existing.time_label;
+    const resort = [
+      "Шымбулак",
+      "Ак-Булак",
+      "Ой-Карагай",
+      "Лесная Сказка",
+    ].includes(patch.resort)
+      ? patch.resort
+      : existing.resort;
+    const instructorName =
+      typeof patch.instructorName === "string" && patch.instructorName.trim()
+        ? patch.instructorName.trim().slice(0, 60)
+        : existing.instructor_name;
+
+    db.prepare(
+      "UPDATE slots SET date_label = ?, time_label = ?, resort = ?, instructor_name = ? WHERE id = ?"
+    ).run(dateLabel, timeLabel, resort, instructorName, id);
+    return { ok: true };
+  }
+
+  function deleteSlot(id) {
+    const res = db.prepare("DELETE FROM slots WHERE id = ?").run(String(id));
+    return res.changes === 1 ? { ok: true } : { error: "Слот не найден" };
   }
 
   function listUsers() {
@@ -1030,37 +1350,18 @@ export function openSchoolDb(filePath) {
   function getDispatchData() {
     const settings = getSettings();
     const tariffs = getPublishedTariffs();
+    const resorts = getBlock("resorts", INITIAL_RESORTS);
     const slots = decorateSlots(settings, tariffs);
     const slotMap = Object.fromEntries(slots.map((s) => [s.id, s]));
+    const resortMap = Object.fromEntries(resorts.map((r) => [r.name, r]));
+    const tariffMap = Object.fromEntries(tariffs.map((t) => [t.id, t]));
 
     const bookings = db
       .prepare(
         "SELECT * FROM bookings ORDER BY created_at DESC, rowid DESC LIMIT 120"
       )
       .all()
-      .map((b) => {
-        const sl = slotMap[b.slot_id];
-        return {
-          code: b.code,
-          slotId: b.slot_id,
-          tariffTitle: sl?.tariffTitle || b.tariff_id,
-          resort: b.resort,
-          timeLabel: sl ? `${sl.dateLabel} · ${sl.timeLabel}` : b.slot_id,
-          format: b.format,
-          discipline: b.discipline,
-          riderName: b.rider_name,
-          phone: b.phone,
-          ridersCount: b.riders_count,
-          totalKzt: b.total_kzt,
-          prepayKzt: b.prepay_kzt,
-          skillAngle: b.skill_angle,
-          notes: b.notes,
-          planSummary: b.plan_summary,
-          weatherShifted: Boolean(sl?.weatherShifted),
-          status: b.status,
-          createdAt: b.created_at,
-        };
-      });
+      .map((b) => decorateBookingRow(b, slotMap, resortMap, tariffMap, settings));
 
     return { settings, tariffs, slots, bookings };
   }
@@ -1070,7 +1371,6 @@ export function openSchoolDb(filePath) {
     const adminTariffs = getAllTariffsForAdmin();
     const users = listUsers();
 
-    // 1. Daily visits & conversions time-series (last 14 days)
     const dailySeries = db
       .prepare(`
         SELECT
@@ -1085,7 +1385,6 @@ export function openSchoolDb(filePath) {
       `)
       .all();
 
-    // 2. Section retention, average dwell time & where users stop/exit!
     const totalVisits = Math.max(
       1,
       db.prepare("SELECT count(*) AS n FROM visits").get().n
@@ -1117,9 +1416,9 @@ export function openSchoolDb(filePath) {
       hero: "1. Первый экран (Выбор формата)",
       directions: "2. Направления обучения (5 блоков)",
       prices: "3. Таблица тарифов (45 000 – 240 000 ₸)",
-      simulator: "4. Калькулятор склона и AI-подбор",
+      simulator: "4. Конструктор выезда и Snow Pass",
       schedule: "5. Шахматка свободных окон",
-      resorts: "6. Курорты Алматы (4 площадки)",
+      resorts: "6. Курорты Алматы и памятки",
       faq: "7. Условия оплаты и частые вопросы",
     };
 
@@ -1138,7 +1437,6 @@ export function openSchoolDb(filePath) {
       };
     });
 
-    // 3. Sources & devices breakdown
     const sources = db
       .prepare(
         "SELECT source, count(*) AS visits, sum(converted) AS conversions FROM visits GROUP BY source ORDER BY visits DESC"
@@ -1150,11 +1448,11 @@ export function openSchoolDb(filePath) {
       )
       .all();
 
-    // 4. Revenue & format split
     const rev = db
       .prepare(`
         SELECT
           count(*) AS activeBookings,
+          sum(CASE WHEN is_custom_schedule = 1 THEN 1 ELSE 0 END) AS customScheduleCount,
           coalesce(sum(total_kzt), 0) AS totalPipelineKzt,
           coalesce(sum(CASE WHEN status IN ('prepaid_30','on_slope','completed') THEN prepay_kzt ELSE 0 END), 0) AS collectedPrepayKzt,
           coalesce(sum(CASE WHEN status IN ('prepaid_30','on_slope','completed') THEN total_kzt ELSE 0 END), 0) AS confirmedGrossKzt
@@ -1169,16 +1467,6 @@ export function openSchoolDb(filePath) {
         FROM bookings
         WHERE status <> 'cancelled'
         GROUP BY format, discipline
-      `)
-      .all();
-
-    const recentPrompts = db
-      .prepare(`
-        SELECT meta, discipline, created_at
-        FROM events
-        WHERE kind = 'advisor_query' AND meta <> ''
-        ORDER BY created_at DESC
-        LIMIT 8
       `)
       .all();
 
@@ -1198,7 +1486,6 @@ export function openSchoolDb(filePath) {
         sources,
         devices,
         formatSplit,
-        recentPrompts,
       },
     };
   }
@@ -1215,12 +1502,15 @@ export function openSchoolDb(filePath) {
     recordTelemetry,
     createBooking,
     getUserBookings,
+    updateOwnBooking,
     cancelOwnBooking,
-    updateBookingStatus,
+    updateBookingByStaff,
     updateSettings,
     saveTariffDraft,
     publishTariff,
     createSlot,
+    updateSlot,
+    deleteSlot,
     listUsers,
     updateUserRole,
     getDispatchData,

@@ -18,7 +18,8 @@ function TrafficAreaChart({ series }) {
 
   const pts = series.map((d, idx) => {
     const x =
-      padL + (series.length === 1 ? plotW / 2 : (idx / (series.length - 1)) * plotW);
+      padL +
+      (series.length === 1 ? plotW / 2 : (idx / (series.length - 1)) * plotW);
     const y = padT + plotH - (d.visits / maxV) * plotH;
     const convY = padT + plotH - ((d.conversions || 0) / maxV) * plotH;
     return { ...d, x, y, convY };
@@ -46,7 +47,7 @@ function TrafficAreaChart({ series }) {
           Заявок: <strong className="text-yellow">{active.conversions || 0}</strong>
         </span>
         <span>
-          Среднее время на сайте: <strong>{active.avgSeconds || 0} сек</strong>
+          Среднее время: <strong>{active.avgSeconds || 0} сек</strong>
         </span>
       </div>
 
@@ -93,7 +94,6 @@ function TrafficAreaChart({ series }) {
         <path d={areaPath} fill="url(#cyanArea)" />
         <path d={linePath} fill="none" stroke="#1FB8C3" strokeWidth="2.5" />
 
-        {/* Vertical hover line */}
         <line
           x1={active.x}
           y1={padT}
@@ -173,7 +173,8 @@ function SectionRetentionChart({ sections }) {
           {peakDwell?.avgDwellSec} сек)
         </span>
         <span>
-          Чаще всего уходят после: <strong className="text-yellow">{peakExit?.label}</strong> (
+          Чаще всего уходят после:{" "}
+          <strong className="text-yellow">{peakExit?.label}</strong> (
           {peakExit?.stoppedHere} чел. · {peakExit?.stopPct}%)
         </span>
       </div>
@@ -221,7 +222,7 @@ function SectionRetentionChart({ sections }) {
 export function AdminPanel({ currentUser, navigate, onLogout }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("analytics"); // 'analytics' | 'cms' | 'users'
+  const [tab, setTab] = useState("analytics");
   const [toast, setToast] = useState("");
 
   const [selectedTariffId, setSelectedTariffId] = useState("");
@@ -274,6 +275,17 @@ export function AdminPanel({ currentUser, navigate, onLogout }) {
             {error}
           </div>
           <div className="row-actions">
+            <button
+              type="button"
+              className="btn btn-yellow"
+              onClick={async () => {
+                await apiRequest("auth/logout", { method: "POST" });
+                onLogout();
+                navigate("/login");
+              }}
+            >
+              Сменить аккаунт (войти как администратор)
+            </button>
             {currentUser.role === "dispatcher" && (
               <button
                 type="button"
@@ -364,7 +376,7 @@ export function AdminPanel({ currentUser, navigate, onLogout }) {
         body: { heroLead, phoneDisplay },
       });
       setData(res);
-      notify("Тексты и контакты школы обновлены");
+      notify("Тексты и WhatsApp-контакт школы обновлены");
     } catch (err) {
       notify(err.message);
     }
@@ -384,10 +396,10 @@ export function AdminPanel({ currentUser, navigate, onLogout }) {
           <div className="row-actions">
             <button
               type="button"
-              className="btn btn-outline"
+              className="btn btn-cyan"
               onClick={() => navigate("/dispatch")}
             >
-              Оперативный пульт (/dispatch)
+              Управление слотами и заявками (/dispatch)
             </button>
             <button
               type="button"
@@ -395,7 +407,7 @@ export function AdminPanel({ currentUser, navigate, onLogout }) {
               onClick={async () => {
                 await apiRequest("auth/logout", { method: "POST" });
                 onLogout();
-                navigate("/");
+                navigate("/login");
               }}
             >
               Выйти
@@ -416,12 +428,12 @@ export function AdminPanel({ currentUser, navigate, onLogout }) {
             <small>Средняя сессия: {analytics.avgSessionSec} сек</small>
           </div>
           <div className="kpi-tile">
-            <span>Заявок в работе</span>
+            <span>Активные заявки</span>
             <strong className="text-cyan">
               {analytics.revenue.activeBookings}
             </strong>
             <small>
-              Оборот: {analytics.revenue.totalPipelineKzt.toLocaleString("ru-RU")} ₸
+              Из них со своим временем: {analytics.revenue.customScheduleCount || 0}
             </small>
           </div>
           <div className="kpi-tile">
@@ -432,11 +444,11 @@ export function AdminPanel({ currentUser, navigate, onLogout }) {
             <small>Через счета TipTop Pay</small>
           </div>
           <div className="kpi-tile">
-            <span>Подтверждённая выручка</span>
+            <span>Подтверждённый оборот</span>
             <strong>
-              {analytics.revenue.confirmedGrossKzt.toLocaleString("ru-RU")} ₸
+              {analytics.revenue.totalPipelineKzt.toLocaleString("ru-RU")} ₸
             </strong>
-            <small>Оплаченные и завершённые уроки</small>
+            <small>Сумма всех активных записей</small>
           </div>
         </div>
 
@@ -453,7 +465,7 @@ export function AdminPanel({ currentUser, navigate, onLogout }) {
             className={tab === "cms" ? "active" : ""}
             onClick={() => setTab("cms")}
           >
-            Редактор тарифов и контента сайта
+            Редактор тарифов и контакта WhatsApp
           </button>
           <button
             type="button"
@@ -632,7 +644,7 @@ export function AdminPanel({ currentUser, navigate, onLogout }) {
 
             <form className="admin-panel clean-form" onSubmit={saveSiteCopy}>
               <span className="small-caps-label">ПЕРВЫЙ ЭКРАН И КОНТАКТЫ</span>
-              <h2>Описание на главной странице</h2>
+              <h2>Описание и номер WhatsApp школы</h2>
               <div className="field-row">
                 <label htmlFor="s-lead">Подзаголовок под главным H1</label>
                 <textarea
@@ -643,7 +655,7 @@ export function AdminPanel({ currentUser, navigate, onLogout }) {
                 />
               </div>
               <div className="field-row">
-                <label htmlFor="s-phone">Контактный телефон школы</label>
+                <label htmlFor="s-phone">Контактный телефон / WhatsApp</label>
                 <input
                   id="s-phone"
                   type="text"
@@ -664,12 +676,6 @@ export function AdminPanel({ currentUser, navigate, onLogout }) {
               УПРАВЛЕНИЕ ДОСТУПОМ (RBAC: УЧЕНИК / ДИСПЕТЧЕР / АДМИНИСТРАТОР)
             </span>
             <h2>Зарегистрированные аккаунты</h2>
-            <p className="muted-text">
-              Случайный посетитель не имеет доступа ни к пульту `/dispatch`, ни к
-              аналитике `/admin`. Назначайте роль диспетчера только действующим
-              старшим инструкторам школы.
-            </p>
-
             <div className="table-scroll">
               <table className="editorial-table">
                 <thead>

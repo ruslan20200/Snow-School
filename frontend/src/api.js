@@ -1,3 +1,56 @@
+export const SCHOOL_WA_NUMBER = "77079401755";
+export const SCHOOL_PHONE_DISPLAY = "+7 707 940 17 55";
+
+export function buildWhatsAppUrl(message, number = SCHOOL_WA_NUMBER) {
+  const cleanNum = String(number || SCHOOL_WA_NUMBER).replace(/\D/g, "");
+  return `https://wa.me/${cleanNum}?text=${encodeURIComponent(message)}`;
+}
+
+// Smart KZ phone formatter: handles typing "707...", "8707...", "+7707..." and pasting 10 or 11 digits!
+export function formatPhoneInput(raw, prev = "") {
+  const str = String(raw || "");
+  if (!str) return "";
+  if (prev && str.length < prev.length && str.replace(/\D/g, "").length <= 1) {
+    return "";
+  }
+  if (str.trim() === "+" || str.trim() === "+7") {
+    return str.trim();
+  }
+
+  let sub = "";
+  if (str.trim().startsWith("+7")) {
+    sub = str.trim().slice(2).replace(/\D/g, "");
+  } else {
+    const digits = str.replace(/\D/g, "");
+    if (!digits) return "";
+    if (digits.length === 11 && (digits.startsWith("7") || digits.startsWith("8"))) {
+      sub = digits.slice(1);
+    } else if (digits === "8" && !prev) {
+      return "+7 (";
+    } else {
+      sub = digits;
+    }
+  }
+
+  sub = sub.slice(0, 10);
+  if (!sub) return "";
+  const p1 = sub.slice(0, 3);
+  const p2 = sub.slice(3, 6);
+  const p3 = sub.slice(6, 8);
+  const p4 = sub.slice(8, 10);
+
+  let out = `+7 (${p1}`;
+  if (sub.length > 3) out += `) ${p2}`;
+  if (sub.length > 6) out += `-${p3}`;
+  if (sub.length > 8) out += `-${p4}`;
+  return out;
+}
+
+export function isPhoneComplete(val) {
+  const digits = String(val || "").replace(/\D/g, "");
+  return digits.length >= 10 && digits.length <= 15;
+}
+
 function makeId() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) {
     return crypto.randomUUID();
@@ -62,7 +115,6 @@ export function sendTelemetry({
   }).catch(() => {});
 }
 
-// Automatically measures how many seconds the visitor views each section and where they stop
 export function observeSections() {
   let activeSection = "hero";
   let enteredAt = Date.now();

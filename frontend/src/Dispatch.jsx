@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { apiRequest } from "./api.js";
+import { apiRequest, buildWhatsAppUrl } from "./api.js";
 import { BrandHeader } from "./BrandHeader.jsx";
 
 const BOOKING_STATUS_OPTIONS = [
@@ -14,11 +14,20 @@ export function Dispatch({ currentUser, navigate, onLogout }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [bookingFilter, setBookingFilter] = useState("all"); // all | custom | new | prepaid_30
+  const [editingSlotId, setEditingSlotId] = useState(null);
+  const [slotEditForm, setSlotEditForm] = useState({
+    resort: "Шымбулак",
+    dateLabel: "",
+    timeLabel: "",
+    instructorName: "",
+  });
+
   const [newSlot, setNewSlot] = useState({
     tariffId: "grp-120",
     discipline: "snowboard",
     resort: "Шымбулак",
-    dateLabel: "Воскресенье · 29 ноя",
+    dateLabel: "Понедельник · 30 ноя",
     timeLabel: "11:00–13:00",
     period: "morning",
     instructorName: "Артур Ковалевский",
@@ -56,13 +65,26 @@ export function Dispatch({ currentUser, navigate, onLogout }) {
           <div className="error-banner" role="alert">
             {error}
           </div>
-          <button
-            type="button"
-            className="btn btn-outline"
-            onClick={() => navigate("/")}
-          >
-            На главную страницу
-          </button>
+          <div className="row-actions">
+            <button
+              type="button"
+              className="btn btn-yellow"
+              onClick={async () => {
+                await apiRequest("auth/logout", { method: "POST" });
+                onLogout();
+                navigate("/login");
+              }}
+            >
+              Сменить аккаунт (войти как сотрудник)
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => navigate("/")}
+            >
+              На главную страницу
+            </button>
+          </div>
         </main>
       </div>
     );
@@ -80,6 +102,12 @@ export function Dispatch({ currentUser, navigate, onLogout }) {
   }
 
   const isStorm = data.settings.weatherMode === "storm_upper";
+  const filteredBookings = data.bookings.filter((b) => {
+    if (bookingFilter === "custom") return b.isCustomSchedule;
+    if (bookingFilter === "new") return b.status === "new";
+    if (bookingFilter === "prepaid_30") return b.status === "prepaid_30";
+    return true;
+  });
 
   async function setWeather(mode) {
     try {
@@ -101,14 +129,14 @@ export function Dispatch({ currentUser, navigate, onLogout }) {
     }
   }
 
-  async function handleStatusChange(code, status) {
+  async function updateBooking(code, patch, msg = "Заявка обновлена") {
     try {
       const res = await apiRequest(`dispatch/bookings/${code}`, {
         method: "PUT",
-        body: { status },
+        body: patch,
       });
       setData(res);
-      flash(`Статус заявки ${code} обновлён`);
+      flash(`${msg} (${code})`);
     } catch (err) {
       flash(err.message);
     }
@@ -128,6 +156,32 @@ export function Dispatch({ currentUser, navigate, onLogout }) {
     }
   }
 
+  async function handleSaveSlotEdit(id) {
+    try {
+      const res = await apiRequest(`dispatch/slots/${id}`, {
+        method: "PUT",
+        body: slotEditForm,
+      });
+      setData(res);
+      setEditingSlotId(null);
+      flash("Слот расписания обновлён");
+    } catch (err) {
+      flash(err.message);
+    }
+  }
+
+  async function handleDeleteSlot(id) {
+    try {
+      const res = await apiRequest(`dispatch/slots/${id}`, {
+        method: "DELETE",
+      });
+      setData(res);
+      flash("Слот удалён из расписания");
+    } catch (err) {
+      flash(err.message);
+    }
+  }
+
   return (
     <div className="page-shell">
       <BrandHeader currentUser={currentUser} navigate={navigate} />
@@ -137,7 +191,7 @@ export function Dispatch({ currentUser, navigate, onLogout }) {
             <span className="kicker-line">
               ОПЕРАТИВНЫЙ ПУЛЬТ РАСПИСАНИЯ · {currentUser.name.toUpperCase()}
             </span>
-            <h1>Управление сменой и заявками на склоне</h1>
+            <h1>Управление сменой, своим расписанием клиентов и слотами</h1>
           </div>
           <div className="row-actions">
             {currentUser.role === "admin" && (
@@ -155,7 +209,7 @@ export function Dispatch({ currentUser, navigate, onLogout }) {
               onClick={async () => {
                 await apiRequest("auth/logout", { method: "POST" });
                 onLogout();
-                navigate("/");
+                navigate("/login");
               }}
             >
               Выйти
@@ -174,8 +228,8 @@ export function Dispatch({ currentUser, navigate, onLogout }) {
             <span className="small-caps-label">ПОГОДНЫЙ РЕЖИМ НА ТРАССАХ</span>
             <h2>Безопасность верхнего сектора (3200 м)</h2>
             <p className="muted-text">
-              В соответствии с правилами школы инструктор и гид вправе перенести
-              маршрут при ухудшении видимости или лавинной опасности.
+              При усилении ветра или тумане на перевале система автоматически
+              переводит верхние занятия на защищённый средний склон 2650 м.
             </p>
             <div className="weather-btn-pair">
               <button
@@ -233,6 +287,28 @@ export function Dispatch({ currentUser, navigate, onLogout }) {
                 </select>
               </div>
               <div className="field-row">
+                <label htmlFor="d-date">День</label>
+                <input
+                  id="d-date"
+                  type="text"
+                  value={newSlot.dateLabel}
+                  onChange={(e) =>
+                    setNewSlot({ ...newSlot, dateLabel: e.target.value })
+                  }
+                />
+              </div>
+              <div className="field-row">
+                <label htmlFor="d-time">Время</label>
+                <input
+                  id="d-time"
+                  type="text"
+                  value={newSlot.timeLabel}
+                  onChange={(e) =>
+                    setNewSlot({ ...newSlot, timeLabel: e.target.value })
+                  }
+                />
+              </div>
+              <div className="field-row">
                 <label htmlFor="d-disc">Дисциплина</label>
                 <select
                   id="d-disc"
@@ -246,13 +322,13 @@ export function Dispatch({ currentUser, navigate, onLogout }) {
                 </select>
               </div>
               <div className="field-row">
-                <label htmlFor="d-time">Дата и время</label>
+                <label htmlFor="d-inst">Инструктор</label>
                 <input
-                  id="d-time"
+                  id="d-inst"
                   type="text"
-                  value={newSlot.timeLabel}
+                  value={newSlot.instructorName}
                   onChange={(e) =>
-                    setNewSlot({ ...newSlot, timeLabel: e.target.value })
+                    setNewSlot({ ...newSlot, instructorName: e.target.value })
                   }
                 />
               </div>
@@ -263,64 +339,298 @@ export function Dispatch({ currentUser, navigate, onLogout }) {
           </form>
         </div>
 
+        {/* BOOKINGS TABLE WITH CUSTOM SCHEDULE SUPPORT & FILTERS */}
         <section className="admin-panel">
-          <span className="small-caps-label">ЖУРНАЛ ЗАЯВОК И ПРЕДОПЛАТ 30%</span>
-          <h2>Записи учеников ({data.bookings.length})</h2>
+          <div className="step-header-between">
+            <div>
+              <span className="small-caps-label">ЖУРНАЛ ЗАЯВОК И СВОЕГО РАСПИСАНИЯ</span>
+              <h2>Записи учеников ({filteredBookings.length})</h2>
+            </div>
+            <div className="segmented-switch">
+              <button
+                type="button"
+                className={bookingFilter === "all" ? "active" : ""}
+                onClick={() => setBookingFilter("all")}
+              >
+                Все ({data.bookings.length})
+              </button>
+              <button
+                type="button"
+                className={bookingFilter === "custom" ? "active" : ""}
+                onClick={() => setBookingFilter("custom")}
+              >
+                Своё время клиента (
+                {data.bookings.filter((b) => b.isCustomSchedule).length})
+              </button>
+              <button
+                type="button"
+                className={bookingFilter === "new" ? "active" : ""}
+                onClick={() => setBookingFilter("new")}
+              >
+                Новые
+              </button>
+              <button
+                type="button"
+                className={bookingFilter === "prepaid_30" ? "active" : ""}
+                onClick={() => setBookingFilter("prepaid_30")}
+              >
+                Оплачено 30%
+              </button>
+            </div>
+          </div>
+
           <div className="table-scroll">
             <table className="editorial-table">
               <thead>
                 <tr>
                   <th>Код</th>
-                  <th>Ученик и телефон</th>
-                  <th>Курорт и тариф</th>
+                  <th>Ученик и связь</th>
+                  <th>Курорт, время и инструктор</th>
                   <th>Расчёт (30% / Полная)</th>
                   <th>Статус</th>
                 </tr>
               </thead>
               <tbody>
-                {data.bookings.map((b) => (
-                  <tr key={b.code}>
-                    <td>
-                      <code className="ref-code">{b.code}</code>
-                      {b.weatherShifted && (
-                        <span className="shift-pill">Перенос 2650 м</span>
-                      )}
-                    </td>
-                    <td>
-                      <strong>{b.riderName}</strong> ({b.ridersCount} чел.)
-                      <div className="cell-sub">{b.phone}</div>
-                      {b.notes && <div className="cell-sub">{b.notes}</div>}
-                    </td>
-                    <td>
-                      <strong>{b.resort}</strong> · {b.timeLabel}
-                      <div className="cell-sub">
-                        {b.tariffTitle} (
-                        {b.discipline === "ski" ? "Горные лыжи" : "Сноуборд"})
-                      </div>
-                    </td>
-                    <td>
-                      <strong className="text-yellow">
-                        {b.prepayKzt.toLocaleString("ru-RU")} ₸
-                      </strong>{" "}
-                      / {b.totalKzt.toLocaleString("ru-RU")} ₸
-                    </td>
-                    <td>
-                      <select
-                        aria-label={`Статус заявки ${b.code}`}
-                        value={b.status}
-                        onChange={(e) =>
-                          handleStatusChange(b.code, e.target.value)
-                        }
-                      >
-                        {BOOKING_STATUS_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                  </tr>
-                ))}
+                {filteredBookings.map((b) => {
+                  const studentDigits = String(b.phone || "").replace(/\D/g, "");
+                  const waStudent = studentDigits
+                    ? buildWhatsAppUrl(
+                        `Здравствуйте, ${b.riderName}! Школа Almaty Snowboard School по вашей записи ${b.code} (${b.resort}, ${b.timeLabel}).`,
+                        studentDigits
+                      )
+                    : null;
+
+                  return (
+                    <tr key={b.code}>
+                      <td>
+                        <code className="ref-code">{b.code}</code>
+                        {b.isCustomSchedule && (
+                          <span className="custom-badge">СВОЁ ВРЕМЯ</span>
+                        )}
+                        {b.weatherShifted && (
+                          <span className="shift-pill">Перенос 2650 м</span>
+                        )}
+                      </td>
+                      <td>
+                        <strong>{b.riderName}</strong> ({b.ridersCount} чел.)
+                        <div className="cell-sub">{b.phone}</div>
+                        {waStudent && (
+                          <a
+                            href={waStudent}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-wa-link"
+                          >
+                            Написать клиенту в WhatsApp ↗
+                          </a>
+                        )}
+                      </td>
+                      <td>
+                        <strong>{b.resort}</strong> · {b.timeLabel}
+                        <div className="cell-sub">
+                          {b.tariffTitle} (
+                          {b.discipline === "ski" ? "Горные лыжи" : "Сноуборд"})
+                        </div>
+                        <div className="assign-inst-row">
+                          <input
+                            type="text"
+                            defaultValue={b.instructorName}
+                            aria-label={`Инструктор для ${b.code}`}
+                            onBlur={(e) => {
+                              if (
+                                e.target.value.trim() &&
+                                e.target.value.trim() !== b.instructorName
+                              ) {
+                                updateBooking(
+                                  b.code,
+                                  { instructorName: e.target.value.trim() },
+                                  "Назначен инструктор"
+                                );
+                              }
+                            }}
+                          />
+                        </div>
+                      </td>
+                      <td>
+                        <strong className="text-yellow">
+                          {b.prepayKzt.toLocaleString("ru-RU")} ₸
+                        </strong>{" "}
+                        / {b.totalKzt.toLocaleString("ru-RU")} ₸
+                      </td>
+                      <td>
+                        <select
+                          aria-label={`Статус заявки ${b.code}`}
+                          value={b.status}
+                          onChange={(e) =>
+                            updateBooking(
+                              b.code,
+                              { status: e.target.value },
+                              "Обновлён статус"
+                            )
+                          }
+                        >
+                          {BOOKING_STATUS_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* MANAGE / EDIT / DELETE EXISTING SLOTS */}
+        <section className="admin-panel">
+          <span className="small-caps-label">УПРАВЛЕНИЕ ОКНАМИ ШАХМАТКИ</span>
+          <h2>Действующие слоты расписания ({data.slots.length})</h2>
+          <div className="table-scroll">
+            <table className="editorial-table">
+              <thead>
+                <tr>
+                  <th>Курорт и дата</th>
+                  <th>Время</th>
+                  <th>Формат и снаряд</th>
+                  <th>Инструктор</th>
+                  <th>Занято мест</th>
+                  <th>Действия</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.slots.map((sl) => {
+                  const isEditing = editingSlotId === sl.id;
+                  return (
+                    <tr key={sl.id}>
+                      <td>
+                        {isEditing ? (
+                          <div className="stack-mini">
+                            <select
+                              value={slotEditForm.resort}
+                              onChange={(e) =>
+                                setSlotEditForm({
+                                  ...slotEditForm,
+                                  resort: e.target.value,
+                                })
+                              }
+                            >
+                              <option value="Шымбулак">Шымбулак</option>
+                              <option value="Ак-Булак">Ак-Булак</option>
+                              <option value="Ой-Карагай">Ой-Карагай</option>
+                              <option value="Лесная Сказка">Лесная Сказка</option>
+                            </select>
+                            <input
+                              type="text"
+                              value={slotEditForm.dateLabel}
+                              onChange={(e) =>
+                                setSlotEditForm({
+                                  ...slotEditForm,
+                                  dateLabel: e.target.value,
+                                })
+                              }
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            <strong>{sl.resort}</strong>
+                            <div className="cell-sub">{sl.dateLabel}</div>
+                          </>
+                        )}
+                      </td>
+                      <td>
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            value={slotEditForm.timeLabel}
+                            onChange={(e) =>
+                              setSlotEditForm({
+                                ...slotEditForm,
+                                timeLabel: e.target.value,
+                              })
+                            }
+                          />
+                        ) : (
+                          sl.timeLabel
+                        )}
+                      </td>
+                      <td>
+                        {sl.tariffTitle}
+                        <div className="cell-sub">
+                          {sl.discipline === "ski" ? "Горные лыжи" : "Сноуборд"}
+                        </div>
+                      </td>
+                      <td>
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            value={slotEditForm.instructorName}
+                            onChange={(e) =>
+                              setSlotEditForm({
+                                ...slotEditForm,
+                                instructorName: e.target.value,
+                              })
+                            }
+                          />
+                        ) : (
+                          sl.instructorName
+                        )}
+                      </td>
+                      <td>
+                        {sl.bookedSeats} / {sl.maxSeats}
+                      </td>
+                      <td>
+                        <div className="row-actions">
+                          {isEditing ? (
+                            <>
+                              <button
+                                type="button"
+                                className="table-action-link"
+                                onClick={() => handleSaveSlotEdit(sl.id)}
+                              >
+                                Сохранить
+                              </button>
+                              <button
+                                type="button"
+                                className="cancel-link-btn"
+                                onClick={() => setEditingSlotId(null)}
+                              >
+                                Отмена
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="table-action-link"
+                                onClick={() => {
+                                  setEditingSlotId(sl.id);
+                                  setSlotEditForm({
+                                    resort: sl.resort,
+                                    dateLabel: sl.dateLabel,
+                                    timeLabel: sl.timeLabel,
+                                    instructorName: sl.instructorName,
+                                  });
+                                }}
+                              >
+                                Изменить
+                              </button>
+                              <button
+                                type="button"
+                                className="cancel-link-btn"
+                                onClick={() => handleDeleteSlot(sl.id)}
+                              >
+                                Удалить
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

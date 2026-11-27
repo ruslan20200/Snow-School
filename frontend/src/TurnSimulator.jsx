@@ -1,87 +1,238 @@
-import React, { useState } from "react";
-import { apiRequest, getVisitId, sendTelemetry } from "./api.js";
+import React, { useMemo, useState } from "react";
+import {
+  apiRequest,
+  formatPhoneInput,
+  getVisitId,
+  isPhoneComplete,
+  sendTelemetry,
+} from "./api.js";
 
-const SAMPLE_QUERIES = [
-  "Нас двое друзей, сноуборд впервые, хотим в субботу утром на Шымбулаке",
-  "Ребёнку 7 лет, горные лыжи с нуля на пологом склоне",
-  "Один, уверенно езжу по синим трассам, хочу 2 часа карвинга",
-];
-
-function buildTurnCurve(angle) {
-  const amp = 26 + Math.round((angle / 60) * 92);
-  const cx = 250;
-  return [
-    `M ${cx} 20`,
-    `C ${cx + amp} 72, ${cx + amp} 118, ${cx} 168`,
-    `C ${cx - amp} 218, ${cx - amp} 266, ${cx} 316`,
-    `C ${cx + amp * 0.8} 352, ${cx + amp * 0.6} 376, ${cx + 8} 396`,
-  ].join(" ");
+function defaultTomorrowIso() {
+  const d = new Date(Date.now() + 86400000);
+  return d.toISOString().slice(0, 10);
 }
 
+const WHO_OPTIONS = [
+  { id: "solo", label: "Я один", sub: "Индивидуально 1-на-1", defaultCount: 1 },
+  { id: "pair", label: "Вдвоём", sub: "Пара или с другом", defaultCount: 2 },
+  { id: "friends", label: "Компания 3–5", sub: "Своя мини-группа", defaultCount: 3 },
+  { id: "kids", label: "Ребёнок с 5 лет", sub: "Бережный старт", defaultCount: 1 },
+];
+
+const EXP_OPTIONS = [
+  {
+    id: "beginner",
+    title: "Впервые на снегу",
+    desc: "С нуля: без страха научиться стоять, скользить и тормозить",
+    steps: [
+      "00–20 мин · Помощь в прокате, затяжка ботинок, шлем и баланс на пологом выкате",
+      "20–70 мин · Безопасное торможение и плавный контроль скорости без падений",
+      "70–90+ мин · Первые самостоятельные повороты на учебном склоне",
+    ],
+  },
+  {
+    id: "riding",
+    title: "Умею тормозить",
+    desc: "Хочу уверенно связывать повороты на синих трассах без ловли канта",
+    steps: [
+      "00–20 мин · Диагностический спуск и снятие зажатости в корпусе и плечах",
+      "20–85 мин · Своевременная перекантовка и контроль радиуса дуги на среднем уклоне",
+      "85–120 мин · Свободный ритмичный проезд длинной трассы с инструктором",
+    ],
+  },
+  {
+    id: "confident",
+    title: "Уверенно по трассам",
+    desc: "Хочу чистую резаную дугу (карвинг), скорость и крутой рельеф",
+    steps: [
+      "00–25 мин · Калибровка стойки и загрузки носка на плотном утреннем вельвете",
+      "25–90 мин · Высокая закантовка без сброса пятки на красных трассах",
+      "90–120+ мин · Темповые спуски и персональные упражнения для раскатки",
+    ],
+  },
+  {
+    id: "freeride",
+    title: "Вне трасс с гидом",
+    desc: "Полный день на целине (обязателен опыт красных/чёрных трасс и лавинный набор)",
+    steps: [
+      "Брифинг · Проверка лавинных датчиков (бипер, щуп, лопата) и оценка снега",
+      "Маршрут · Выход в кулуары и работа в глубоком снегу с контролем линии",
+      "Финал · Разбор чтения горного рельефа и безопасного спуска",
+    ],
+  },
+];
+
+const START_TIMES = [
+  "09:00",
+  "10:30",
+  "12:00",
+  "13:30",
+  "15:00",
+  "19:00 (Ночное)",
+];
+
 export function TurnSimulator({
-  angle,
-  onAngleChange,
-  discipline,
-  onDisciplineChange,
-  weatherMode,
+  currentUser,
+  tariffs,
+  resorts,
   slots,
-  onSelectSlot,
-  onFilterByAngle,
+  weatherMode,
+  onBookingCreated,
+  onSelectExistingSlot,
 }) {
-  const [query, setQuery] = useState(SAMPLE_QUERIES[0]);
-  const [loading, setLoading] = useState(false);
-  const [advice, setAdvice] = useState(null);
+  const [who, setWho] = useState("pair");
+  const [ridersCount, setRidersCount] = useState(2);
+  const [discipline, setDiscipline] = useState("snowboard");
+  const [exp, setExp] = useState("beginner");
+  const [resortName, setResortName] = useState("Шымбулак");
 
-  const isStorm = weatherMode === "storm_upper";
-  const zoneInfo =
-    angle < 20
-      ? {
-          level: "Новичок",
-          sector: "Учебный выкат 2260 м (Ак-Барс / Ой-Карагай)",
-          slope: "8°–12°",
-          radius: (20.5 - angle * 0.2).toFixed(1),
-          note: "Пологий склон с траволатором. Рекомендуем 1,5 часа индивидуально (45 000 ₸) или мини-группу 2–5 чел. (40 000 ₸/чел.).",
-        }
-      : angle < 42
-        ? {
-            level: "Продолжающий",
-            sector: "Средние трассы Комби-1 / Ак-Булак (2100–2650 м)",
-            slope: "15°–22°",
-            radius: (16.2 - (angle - 20) * 0.18).toFixed(1),
-            note: "Переход к связанным резаным дугам без сброса пятки. Оптимален урок 2 часа (60 000 ₸) или группа своего темпа.",
-          }
-        : {
-            level: "Опытный",
-            sector: isStorm
-              ? "Средний сектор 2650 м (перевал 3200 м закрыт по ветру)"
-              : "Талгарский перевал 3200 м и крутой профиль",
-            slope: isStorm ? "20°–25°" : "26°–34°",
-            radius: (11.8 - (angle - 42) * 0.14).toFixed(1),
-            note: "Высокие углы закантовки и переменный рельеф: полдня 3 часа (120 000 ₸) или внетрассовый день с гидом.",
-          };
+  // Schedule mode: 'custom' ("Своё расписание" — primary killer feature!) or 'slots' ("Готовые окна")
+  const [timeMode, setTimeMode] = useState("custom");
+  const [customDate, setCustomDate] = useState(defaultTomorrowIso);
+  const [customStartTime, setCustomStartTime] = useState("10:30");
+  const [selectedDurationId, setSelectedDurationId] = useState("ind-120");
 
-  async function handleAsk(customText) {
-    const prompt = typeof customText === "string" ? customText : query;
-    if (!prompt.trim()) return;
-    setQuery(prompt);
-    setLoading(true);
+  // Inline booking fields inside the Live Snow Pass
+  const [riderName, setRiderName] = useState(currentUser?.name || "");
+  const [phone, setPhone] = useState(currentUser?.phone || "");
+  const [notes, setNotes] = useState("");
+  const [bookingBusy, setBookingBusy] = useState(false);
+  const [bookingErr, setBookingErr] = useState("");
+  const [bookedResult, setBookedResult] = useState(null);
+
+  // Optional 1-line AI natural language quick-fill
+  const [aiText, setAiText] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+
+  const activeResort =
+    resorts.find((r) => r.name === resortName) || resorts[0] || {};
+  const activeExp =
+    EXP_OPTIONS.find((e) => e.id === exp) || EXP_OPTIONS[0];
+
+  // Pick exact tariff based on selections
+  const activeTariff = useMemo(() => {
+    const byId = Object.fromEntries(tariffs.map((t) => [t.id, t]));
+    if (who === "kids") return byId["kids-90"] || tariffs[0];
+    if (exp === "freeride") return byId["ind-fullday"] || tariffs[0];
+    if (customStartTime.startsWith("19:00") && ridersCount === 1) {
+      return byId["ind-night"] || byId["ind-120"] || tariffs[0];
+    }
+    if (ridersCount >= 2) {
+      return byId["grp-120"] || tariffs[0];
+    }
+    return byId[selectedDurationId] || byId["ind-90"] || tariffs[0];
+  }, [tariffs, who, exp, customStartTime, ridersCount, selectedDurationId]);
+
+  const totalKzt = useMemo(() => {
+    if (!activeTariff) return 45000;
+    if (activeTariff.format === "group") {
+      return activeTariff.priceKzt * ridersCount;
+    }
+    return activeTariff.priceKzt;
+  }, [activeTariff, ridersCount]);
+
+  const perPersonKzt = Math.round(totalKzt / Math.max(1, ridersCount));
+  const prepayKzt = Math.round(totalKzt * 0.3);
+  const savingsKzt =
+    ridersCount >= 2 && activeTariff?.format === "group"
+      ? 60000 * ridersCount - totalKzt
+      : 0;
+
+  const matchingReadySlots = useMemo(() => {
+    return slots.filter(
+      (s) =>
+        s.remainingSeats >= (s.format === "group" ? ridersCount : 1) &&
+        s.discipline === discipline &&
+        (who === "kids"
+          ? s.format === "kids"
+          : ridersCount >= 2
+            ? s.format === "group"
+            : s.format === "individual")
+    );
+  }, [slots, discipline, who, ridersCount]);
+
+  function selectWho(opt) {
+    setWho(opt.id);
+    setRidersCount(opt.defaultCount);
+    setBookedResult(null);
+    sendTelemetry({
+      section: "simulator",
+      interacted: true,
+      discipline,
+      meta: `who:${opt.id}`,
+    });
+  }
+
+  async function handleSmartFill(e) {
+    e.preventDefault();
+    if (!aiText.trim()) return;
+    setAiBusy(true);
     try {
       const res = await apiRequest("advisor", {
         method: "POST",
         body: {
-          prompt,
+          prompt: aiText,
           disciplineHint: discipline,
-          angleHint: angle,
           visitId: getVisitId(),
         },
       });
-      setAdvice(res);
-      if (res.parsed?.discipline) onDisciplineChange(res.parsed.discipline);
-      if (Number.isFinite(res.parsed?.angle)) onAngleChange(res.parsed.angle);
+      if (res.parsed?.discipline) setDiscipline(res.parsed.discipline);
+      if (res.parsed?.resort) setResortName(res.parsed.resort);
+      if (res.parsed?.ridersCount) {
+        const c = res.parsed.ridersCount;
+        setRidersCount(c);
+        setWho(c === 1 ? "solo" : c === 2 ? "pair" : "friends");
+      }
+      if (res.recommendation?.format === "kids") {
+        setWho("kids");
+        setRidersCount(1);
+      }
+      if (res.parsed?.angle >= 45) setExp("confident");
+      else if (res.parsed?.angle >= 22) setExp("riding");
+      else setExp("beginner");
+      setBookedResult(null);
+    } catch {}
+    setAiBusy(false);
+  }
+
+  async function submitCustomPass(e) {
+    e.preventDefault();
+    setBookingErr("");
+    if ((riderName || "").trim().length < 2) {
+      setBookingErr("Укажите ваше имя (от 2 букв)");
+      return;
+    }
+    if (!isPhoneComplete(phone)) {
+      setBookingErr("Введите 10 цифр телефона — например: 707 940 17 55");
+      return;
+    }
+
+    setBookingBusy(true);
+    try {
+      const resp = await apiRequest("bookings", {
+        method: "POST",
+        body: {
+          isCustomSchedule: true,
+          tariffId: activeTariff.id,
+          discipline,
+          resort: resortName,
+          customDate,
+          customTime: `${customStartTime} (${activeTariff.durationLabel})`,
+          riderName: riderName.trim(),
+          phone,
+          ridersCount,
+          skillLevel: exp,
+          notes,
+          planSummary: activeExp.steps.join(" | "),
+          visitId: getVisitId(),
+        },
+      });
+      setBookedResult(resp);
+      onBookingCreated?.();
     } catch (err) {
-      console.error(err);
+      setBookingErr(err.message);
     } finally {
-      setLoading(false);
+      setBookingBusy(false);
     }
   }
 
@@ -94,287 +245,442 @@ export function TurnSimulator({
       <div className="wrap">
         <div className="section-heading-row">
           <div>
-            <span className="kicker-line">ИНЖЕНЕРНЫЙ ПОДБОР ЗАНЯТИЯ</span>
-            <h2>Профиль склона и расчёт формата</h2>
+            <span className="kicker-line">КОНСТРУКТОР ВЫЕЗДА И СВОЕГО РАСПИСАНИЯ</span>
+            <h2>Соберите своё занятие за 4 шага</h2>
           </div>
           <p className="section-desc">
-            Выберите свой текущий уровень на канте или напишите своими словами, кто
-            едет кататься — система рассчитает точную стоимость и программу по
-            правилам школы.
+            Не подстраивайтесь под чужие часы: выберите кто едет, ваш опыт, курорт и
+            назначьте удобную дату и время — справа сразу сформируется ваш пропуск{" "}
+            <strong>Snow Pass</strong> с расчётом на каждого.
           </p>
         </div>
 
-        <div className="instrument-grid">
-          {/* Left: Slope & Angle Instrument */}
-          <div className="instrument-panel">
-            <div className="instrument-top">
-              <div>
-                <span className="small-caps-label">УРОВЕНЬ И УГОЛ НА КАНТЕ</span>
-                <div className="angle-value-row">
-                  <strong>{angle}°</strong>
-                  <span className="level-tag">{zoneInfo.level}</span>
-                </div>
+        {/* Optional AI natural-language autofill bar */}
+        <form className="smart-phrase-bar" onSubmit={handleSmartFill}>
+          <label htmlFor="smart-phrase-input" className="smart-phrase-label">
+            Быстрый ввод одной фразой:
+          </label>
+          <input
+            id="smart-phrase-input"
+            type="text"
+            value={aiText}
+            onChange={(e) => setAiText(e.target.value)}
+            placeholder="Например: Нас трое друзей на сноуборде впервые, хотим на Ак-Булак…"
+          />
+          <button type="submit" className="btn btn-outline" disabled={aiBusy}>
+            {aiBusy ? "Подбираем…" : "Заполнить автоматически"}
+          </button>
+        </form>
+
+        <div className="builder-layout">
+          {/* LEFT: 4 Intuitive Human Steps */}
+          <div className="builder-steps-col">
+            {/* STEP 1 */}
+            <div className="builder-step-box">
+              <div className="step-header-line">
+                <span className="step-badge">ШАГ 1</span>
+                <h3>Кто выходит на склон?</h3>
+              </div>
+              <div className="choice-grid-4">
+                {WHO_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`choice-tile ${who === opt.id ? "selected" : ""}`}
+                    onClick={() => selectWho(opt)}
+                  >
+                    <strong>{opt.label}</strong>
+                    <span>{opt.sub}</span>
+                  </button>
+                ))}
               </div>
 
-              <div className="segmented-switch" role="group" aria-label="Снаряд">
-                <button
-                  type="button"
-                  className={discipline === "snowboard" ? "active" : ""}
-                  onClick={() => onDisciplineChange("snowboard")}
-                >
-                  Сноуборд
-                </button>
-                <button
-                  type="button"
-                  className={discipline === "ski" ? "active" : ""}
-                  onClick={() => onDisciplineChange("ski")}
-                >
-                  Горные лыжи
-                </button>
-              </div>
-            </div>
-
-            <div className="range-block">
-              <label htmlFor="slope-angle-range" className="sr-label">
-                Передвиньте ползунок от первого выхода на склон до крутого карвинга
-              </label>
-              <input
-                id="slope-angle-range"
-                type="range"
-                min="5"
-                max="60"
-                value={angle}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  onAngleChange(val);
-                  sendTelemetry({
-                    section: "simulator",
-                    interacted: true,
-                    discipline,
-                    meta: `angle:${val}`,
-                  });
-                }}
-              />
-              <div className="range-scale">
-                <span>5° Впервые на снегу</span>
-                <span>28° Синие трассы</span>
-                <span>60° Крутой склон</span>
-              </div>
-            </div>
-
-            <svg
-              viewBox="0 0 500 410"
-              className="topographic-svg"
-              role="img"
-              aria-label="Схема высотных зон Шымбулака и линии дуги"
-            >
-              <rect
-                x="12"
-                y="12"
-                width="476"
-                height="116"
-                fill={isStorm ? "rgba(255,138,122,0.08)" : "rgba(243,198,35,0.04)"}
-                stroke={angle >= 42 ? "#F3C623" : "#2B2E30"}
-              />
-              <rect
-                x="12"
-                y="140"
-                width="476"
-                height="122"
-                fill="rgba(31,184,195,0.04)"
-                stroke={angle >= 20 && angle < 42 ? "#1FB8C3" : "#2B2E30"}
-              />
-              <rect
-                x="12"
-                y="274"
-                width="476"
-                height="122"
-                fill="rgba(255,255,255,0.015)"
-                stroke={angle < 20 ? "#1FB8C3" : "#2B2E30"}
-              />
-
-              <text x="24" y="36" fill="#A3A9AC" fontSize="11" fontFamily="monospace">
-                3200 М · ТАЛГАРСКИЙ ПЕРЕВАЛ {isStorm ? "— ЗАКРЫТ ПО ВЕТРУ" : ""}
-              </text>
-              <text x="24" y="164" fill="#A3A9AC" fontSize="11" fontFamily="monospace">
-                2650 М · СРЕДНИЕ ТРАССЫ КОМБИ-1 / АК-БУЛАК
-              </text>
-              <text x="24" y="298" fill="#A3A9AC" fontSize="11" fontFamily="monospace">
-                2260 М · УЧЕБНЫЙ СКЛОН (ДЕТИ С 5 ЛЕТ И СТАРТ С НУЛЯ)
-              </text>
-
-              <line
-                x1="250"
-                y1="16"
-                x2="250"
-                y2="396"
-                stroke="#2B2E30"
-                strokeDasharray="4 6"
-              />
-              <path
-                d={buildTurnCurve(angle)}
-                fill="none"
-                stroke="#1FB8C3"
-                strokeWidth="3.5"
-              />
-              <circle
-                cx={250 + (26 + Math.round((angle / 60) * 92)) * 0.75}
-                cy="95"
-                r="5"
-                fill="#F3C623"
-              />
-              <circle
-                cx={250 - (26 + Math.round((angle / 60) * 92)) * 0.75}
-                cy="242"
-                r="5"
-                fill="#1FB8C3"
-              />
-            </svg>
-
-            <div className="slope-specs-row">
-              <div>
-                <span>Рекомендуемая зона</span>
-                <strong>{zoneInfo.sector}</strong>
-              </div>
-              <div>
-                <span>Уклон / Радиус</span>
-                <strong>
-                  {zoneInfo.slope} · R {zoneInfo.radius} м
-                </strong>
-              </div>
-            </div>
-            <p className="instrument-note">{zoneInfo.note}</p>
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={onFilterByAngle}
-            >
-              Показать свободные окна под этот уровень
-            </button>
-          </div>
-
-          {/* Right: Natural-Language Calculator & Advisor */}
-          <div className="instrument-panel">
-            <span className="small-caps-label">РАСЧЁТ УРОКА ПО ВАШЕЙ ЗАДАЧЕ</span>
-            <h3>Опишите состав компании и опыт одной фразой</h3>
-            <p className="muted-text">
-              Помощник сравнит индивидуальный тариф и мини-группу 2–5 человек,
-              посчитает предоплату 30% и составит план занятия.
-            </p>
-
-            <div className="sample-queries">
-              {SAMPLE_QUERIES.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  className="query-preset-btn"
-                  onClick={() => handleAsk(q)}
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-
-            <form
-              className="advisor-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleAsk();
-              }}
-            >
-              <label htmlFor="advisor-input" className="visually-hidden">
-                Ваш запрос по обучению
-              </label>
-              <input
-                id="advisor-input"
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Например: Нас трое друзей, лыжи, хотим на 2 часа в субботу…"
-              />
-              <button type="submit" className="btn btn-yellow" disabled={loading}>
-                {loading ? "Считаем…" : "Рассчитать"}
-              </button>
-            </form>
-
-            {advice ? (
-              <div className="advice-output">
-                <div className="advice-summary-bar">
-                  <span>{advice.parsed.disciplineLabel}</span>
-                  <span>{advice.parsed.ridersCount} чел.</span>
-                  <span>{advice.parsed.resort}</span>
-                  <span>{advice.parsed.levelLabel}</span>
-                </div>
-
-                <h4>{advice.recommendation.headline}</h4>
-                <p className="advice-explanation">
-                  {advice.recommendation.explanation}
-                </p>
-
-                <div className="advice-payment-split">
-                  <div>
-                    <span>Полная стоимость</span>
-                    <strong className="text-yellow">
-                      {advice.recommendation.totalKzt.toLocaleString("ru-RU")} ₸
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Предоплата 30% (TipTop Pay)</span>
-                    <strong className="text-cyan">
-                      {advice.recommendation.prepay30Kzt.toLocaleString("ru-RU")} ₸
-                    </strong>
-                  </div>
-                  <div>
-                    <span>На месте в день урока (70%)</span>
-                    <strong>
-                      {advice.recommendation.onSlope70Kzt.toLocaleString("ru-RU")} ₸
-                    </strong>
+              {who === "friends" && (
+                <div className="sub-count-picker">
+                  <span>Точное число участников в вашей мини-группе:</span>
+                  <div className="count-pills">
+                    {[3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        className={ridersCount === n ? "active" : ""}
+                        onClick={() => setRidersCount(n)}
+                      >
+                        {n} чел.
+                      </button>
+                    ))}
                   </div>
                 </div>
+              )}
+            </div>
 
-                <ol className="clean-plan-list">
-                  {advice.plan.map((st) => (
-                    <li key={st.window}>
-                      <span className="plan-time">{st.window}</span>
-                      <div>
-                        <strong>{st.title}</strong>
-                        <p>{st.detail}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-
-                {advice.recommendedSlotId && (
+            {/* STEP 2 */}
+            <div className="builder-step-box">
+              <div className="step-header-between">
+                <div className="step-header-line">
+                  <span className="step-badge">ШАГ 2</span>
+                  <h3>Снаряд и ваш текущий опыт</h3>
+                </div>
+                <div className="segmented-switch" role="group" aria-label="Снаряд">
                   <button
                     type="button"
-                    className="btn btn-cyan btn-block"
+                    className={discipline === "snowboard" ? "active" : ""}
+                    onClick={() => setDiscipline("snowboard")}
+                  >
+                    Сноуборд
+                  </button>
+                  <button
+                    type="button"
+                    className={discipline === "ski" ? "active" : ""}
+                    onClick={() => setDiscipline("ski")}
+                  >
+                    Горные лыжи
+                  </button>
+                </div>
+              </div>
+
+              <div className="choice-grid-2">
+                {EXP_OPTIONS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`choice-tile exp-tile ${
+                      exp === item.id ? "selected" : ""
+                    }`}
                     onClick={() => {
-                      const found = slots.find(
-                        (s) => s.id === advice.recommendedSlotId
-                      );
-                      if (found) {
-                        onSelectSlot(found, {
-                          riders: advice.parsed.ridersCount,
-                          planSummary: advice.plan
-                            .map((p) => `${p.window}: ${p.title}`)
-                            .join(" | "),
-                        });
-                      }
+                      setExp(item.id);
+                      setBookedResult(null);
                     }}
                   >
-                    Записаться на подходящее окно
+                    <strong>{item.title}</strong>
+                    <span>{item.desc}</span>
                   </button>
+                ))}
+              </div>
+            </div>
+
+            {/* STEP 3 */}
+            <div className="builder-step-box">
+              <div className="step-header-line">
+                <span className="step-badge">ШАГ 3</span>
+                <h3>Выберите курорт</h3>
+              </div>
+              <div className="choice-grid-4">
+                {resorts.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className={`choice-tile ${
+                      resortName === r.name ? "selected" : ""
+                    }`}
+                    onClick={() => {
+                      setResortName(r.name);
+                      setBookedResult(null);
+                    }}
+                  >
+                    <strong>{r.name}</strong>
+                    <span>{r.elevation}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="meeting-hint">
+                Точка встречи: <strong>{activeResort.meetingPoint}</strong>
+                {weatherMode === "storm_upper" && resortName === "Шымбулак"
+                  ? " · Верхний перевал 3200 м закрыт по ветру, катаемся в защищённой зоне 2260–2650 м."
+                  : ""}
+              </p>
+            </div>
+
+            {/* STEP 4: Custom Schedule vs Existing Slots */}
+            <div className="builder-step-box">
+              <div className="step-header-between">
+                <div className="step-header-line">
+                  <span className="step-badge">ШАГ 4</span>
+                  <h3>Выберите удобное расписание</h3>
+                </div>
+                <div className="segmented-switch">
+                  <button
+                    type="button"
+                    className={timeMode === "custom" ? "active" : ""}
+                    onClick={() => setTimeMode("custom")}
+                  >
+                    Своя дата и время
+                  </button>
+                  <button
+                    type="button"
+                    className={timeMode === "slots" ? "active" : ""}
+                    onClick={() => setTimeMode("slots")}
+                  >
+                    Готовые окна ({matchingReadySlots.length})
+                  </button>
+                </div>
+              </div>
+
+              {timeMode === "custom" ? (
+                <div className="custom-schedule-controls">
+                  <div className="custom-date-row">
+                    <div className="field-row">
+                      <label htmlFor="custom-date-picker">Желаемая дата</label>
+                      <input
+                        id="custom-date-picker"
+                        type="date"
+                        min={new Date().toISOString().slice(0, 10)}
+                        value={customDate}
+                        onChange={(e) => {
+                          setCustomDate(e.target.value);
+                          setBookedResult(null);
+                        }}
+                      />
+                    </div>
+
+                    {ridersCount === 1 && who !== "kids" && exp !== "freeride" && (
+                      <div className="field-row">
+                        <label htmlFor="custom-dur-picker">Длительность</label>
+                        <select
+                          id="custom-dur-picker"
+                          value={selectedDurationId}
+                          onChange={(e) => setSelectedDurationId(e.target.value)}
+                        >
+                          <option value="ind-90">1,5 часа — 45 000 ₸</option>
+                          <option value="ind-120">2 часа — 60 000 ₸</option>
+                          <option value="ind-halfday">Полдня (3 часа) — 120 000 ₸</option>
+                          <option value="ind-fullday">Полный день (6 ч) — 240 000 ₸</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <span className="time-sublabel">Время начала на склоне:</span>
+                    <div className="time-chips-grid">
+                      {START_TIMES.map((tm) => (
+                        <button
+                          key={tm}
+                          type="button"
+                          className={`time-chip ${
+                            customStartTime === tm ? "active" : ""
+                          }`}
+                          onClick={() => {
+                            setCustomStartTime(tm);
+                            setBookedResult(null);
+                          }}
+                        >
+                          {tm}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : matchingReadySlots.length === 0 ? (
+                <div className="no-ready-slots">
+                  <p>
+                    Под эту комбинацию нет открытых групповых слотов — переключитесь
+                    на <strong>«Своя дата и время»</strong>, и мы поставим инструктора
+                    персонально под вас!
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-yellow"
+                    onClick={() => setTimeMode("custom")}
+                  >
+                    Назначить своё время
+                  </button>
+                </div>
+              ) : (
+                <div className="ready-slots-mini-list">
+                  {matchingReadySlots.map((sl) => (
+                    <div key={sl.id} className="ready-slot-mini">
+                      <div>
+                        <strong>
+                          {sl.resort} · {sl.dateLabel}, {sl.timeLabel}
+                        </strong>
+                        <span>
+                          {sl.instructorName} ·{" "}
+                          {sl.format === "group"
+                            ? `свободно ${sl.remainingSeats} из ${sl.maxSeats} мест`
+                            : "индивидуально"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-cyan"
+                        onClick={() =>
+                          onSelectExistingSlot(sl, {
+                            riders: ridersCount,
+                            planSummary: activeExp.steps.join(" | "),
+                          })
+                        }
+                      >
+                        Выбрать
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* RIGHT: Live Interactive ALMATY SNOW PASS */}
+          <aside className="snow-pass-card" aria-label="Ваш собранный пропуск на занятие">
+            <div className="pass-header">
+              <div>
+                <span className="pass-kicker">ALMATY SNOW PASS · СВОЁ РАСПИСАНИЕ</span>
+                <h3>{activeTariff?.title}</h3>
+              </div>
+              <span className="pass-disc-tag">
+                {discipline === "ski" ? "ГОРНЫЕ ЛЫЖИ" : "СНОУБОРД"}
+              </span>
+            </div>
+
+            <div className="pass-route-grid">
+              <div>
+                <span>Курорт</span>
+                <strong>{resortName}</strong>
+              </div>
+              <div>
+                <span>Дата и старт</span>
+                <strong>
+                  {customDate} · {customStartTime}
+                </strong>
+              </div>
+              <div>
+                <span>Участники</span>
+                <strong>{ridersCount} чел.</strong>
+              </div>
+              <div>
+                <span>Уровень</span>
+                <strong>{activeExp.title}</strong>
+              </div>
+            </div>
+
+            <div className="pass-price-hero">
+              <div>
+                <span>
+                  {ridersCount > 1 ? "С каждого участника" : "Стоимость занятия"}
+                </span>
+                <strong className="pass-big-price">
+                  {perPersonKzt.toLocaleString("ru-RU")} ₸
+                </strong>
+                {ridersCount > 1 && (
+                  <small>
+                    Всего за {ridersCount} чел.:{" "}
+                    <strong>{totalKzt.toLocaleString("ru-RU")} ₸</strong>
+                  </small>
                 )}
               </div>
-            ) : (
-              <div className="advice-placeholder">
-                <p>
-                  Нажмите на один из примеров выше или введите свой вариант, чтобы
-                  сразу увидеть расчёт стоимости и план занятия по минутам.
-                </p>
+              {savingsKzt > 0 && (
+                <div className="savings-pill">
+                  Выгода {savingsKzt.toLocaleString("ru-RU")} ₸ в группе
+                </div>
+              )}
+            </div>
+
+            <div className="pass-prepay-row">
+              <div>
+                <span>Предоплата 30% (TipTop Pay)</span>
+                <strong className="text-cyan">
+                  {prepayKzt.toLocaleString("ru-RU")} ₸
+                </strong>
               </div>
+              <div>
+                <span>Остаток 70% на месте</span>
+                <strong>{(totalKzt - prepayKzt).toLocaleString("ru-RU")} ₸</strong>
+              </div>
+            </div>
+
+            <div className="pass-timeline">
+              <span className="small-caps-label">КАК ПРОЙДЁТ ВАШЕ ЗАНЯТИЕ</span>
+              <ul>
+                {activeExp.steps.map((s) => (
+                  <li key={s}>{s}</li>
+                ))}
+              </ul>
+            </div>
+
+            {bookedResult ? (
+              <div className="pass-confirmed-box" role="status">
+                <strong>
+                  Пропуск {bookedResult.booking.code} создан в расписании!
+                </strong>
+                <p>
+                  Запись сохранена (и доступна в вашем личном кабинете). Отправьте
+                  готовую карточку в WhatsApp для подтверждения точки встречи:
+                </p>
+                <a
+                  href={bookedResult.whatsappUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-yellow btn-block"
+                >
+                  Отправить пропуск в WhatsApp
+                </a>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-block"
+                  onClick={() => setBookedResult(null)}
+                >
+                  Собрать ещё одно занятие
+                </button>
+              </div>
+            ) : (
+              <form className="pass-inline-form" onSubmit={submitCustomPass}>
+                <div className="pass-inputs-2">
+                  <div>
+                    <label htmlFor="pass-name">Ваше имя</label>
+                    <input
+                      id="pass-name"
+                      type="text"
+                      autoComplete="name"
+                      required
+                      value={riderName}
+                      onChange={(e) => setRiderName(e.target.value)}
+                      placeholder="Арман"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="pass-phone">Телефон (просто цифры)</label>
+                    <input
+                      id="pass-phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      required
+                      value={phone}
+                      onChange={(e) =>
+                        setPhone(formatPhoneInput(e.target.value, phone))
+                      }
+                      placeholder="707 940 17 55"
+                    />
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  aria-label="Пожелание к уроку"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Пожелание (например: нужен прокат доски / ботинок)"
+                  className="pass-note-input"
+                />
+
+                {bookingErr && (
+                  <div className="error-banner" role="alert">
+                    {bookingErr}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="btn btn-yellow btn-block"
+                  disabled={bookingBusy}
+                >
+                  {bookingBusy
+                    ? "Оформляем пропуск…"
+                    : `Записаться на ${customDate} в ${customStartTime}`}
+                </button>
+              </form>
             )}
-          </div>
+          </aside>
         </div>
       </div>
     </section>

@@ -64,7 +64,7 @@ export function createApiHandler({ dataDir } = {}) {
       const cookies = parseCookies(req.headers.cookie || "");
       const currentUser = store.getUserBySession(cookies.snow_sid);
 
-      // 1. Public Content & Telemetry
+      // 1. Public Endpoints
       if (path === "/api/public" && req.method === "GET") {
         return send(200, { ...store.publicState(), currentUser });
       }
@@ -136,16 +136,23 @@ export function createApiHandler({ dataDir } = {}) {
         return send(200, { ok: true }, { "Set-Cookie": makeCookie("") });
       }
 
-      // 3. Authenticated Student Account (/api/account/*)
+      // 3. Student Account (/api/account/*)
       if (path.startsWith("/api/account")) {
         if (!currentUser) {
-          return send(401, { error: "Войдите в аккаунт для просмотра записей" });
+          return send(401, { error: "Войдите в аккаунт для управления записями" });
         }
         if (path === "/api/account/bookings" && req.method === "GET") {
           return send(200, {
             user: currentUser,
             bookings: store.getUserBookings(currentUser),
           });
+        }
+        const updMatch = path.match(/^\/api\/account\/bookings\/([A-Z0-9-]+)$/);
+        if (updMatch && req.method === "PUT") {
+          const body = await readJson(req).catch(() => ({}));
+          const r = store.updateOwnBooking(updMatch[1], currentUser, body);
+          if (r.error) return send(400, r);
+          return send(200, r);
         }
         const cancelMatch = path.match(
           /^\/api\/account\/bookings\/([A-Z0-9-]+)\/cancel$/
@@ -189,10 +196,23 @@ export function createApiHandler({ dataDir } = {}) {
           return send(201, { ok: true, ...store.getDispatchData() });
         }
 
+        const slotMatch = path.match(/^\/api\/dispatch\/slots\/([a-z0-9-]+)$/);
+        if (slotMatch && req.method === "PUT") {
+          const body = await readJson(req).catch(() => ({}));
+          const r = store.updateSlot(slotMatch[1], body);
+          if (r.error) return send(400, r);
+          return send(200, { ok: true, ...store.getDispatchData() });
+        }
+        if (slotMatch && req.method === "DELETE") {
+          const r = store.deleteSlot(slotMatch[1]);
+          if (r.error) return send(400, r);
+          return send(200, { ok: true, ...store.getDispatchData() });
+        }
+
         const bMatch = path.match(/^\/api\/dispatch\/bookings\/([A-Z0-9-]+)$/);
         if (bMatch && req.method === "PUT") {
           const body = await readJson(req).catch(() => ({}));
-          const r = store.updateBookingStatus(bMatch[1], body.status);
+          const r = store.updateBookingByStaff(bMatch[1], body);
           if (r.error) return send(400, r);
           return send(200, { ok: true, ...store.getDispatchData() });
         }

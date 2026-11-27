@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
+import { formatPhoneInput, isPhoneComplete, SCHOOL_PHONE_DISPLAY } from "./api.js";
 
 export function BookingModal({
   slot,
   currentUser,
   defaultRiders = 1,
-  skillAngle = 20,
   planSummary = "",
   onClose,
   onBooked,
@@ -39,10 +39,6 @@ export function BookingModal({
       setServerError("");
       setResult(null);
       if (!dialog.open) dialog.showModal();
-
-      dialog.querySelectorAll("input, select, textarea").forEach((el) => {
-        el.setAttribute("aria-invalid", "false");
-      });
     } else if (dialog.open) {
       dialog.close();
     }
@@ -78,33 +74,6 @@ export function BookingModal({
     };
   }, [slot, onClose]);
 
-  const syncAria = (el, announce = false) => {
-    if (!el?.matches?.("input, select, textarea")) return;
-    let invalid = false;
-    try {
-      invalid = el.matches(":user-invalid");
-    } catch {
-      invalid = !el.validity.valid;
-    }
-    el.classList.toggle("user-invalid-fallback", invalid);
-    el.setAttribute("aria-invalid", invalid ? "true" : "false");
-
-    const errorId = el.dataset.error;
-    if (errorId) {
-      const ids = (el.getAttribute("aria-describedby") || "")
-        .split(/\s+/)
-        .filter((id) => id && id !== errorId);
-      if (invalid) ids.push(errorId);
-      if (ids.length) el.setAttribute("aria-describedby", ids.join(" "));
-      else el.removeAttribute("aria-describedby");
-
-      if (invalid && announce && announcerRef.current) {
-        const errEl = document.getElementById(errorId);
-        if (errEl) announcerRef.current.textContent = errEl.textContent || "";
-      }
-    }
-  };
-
   const totalKzt = slot
     ? slot.format === "group"
       ? slot.priceKzt * ridersCount
@@ -114,28 +83,23 @@ export function BookingModal({
 
   async function handleSubmit(e) {
     e.preventDefault();
-    const form = e.currentTarget;
-    if (!form.checkValidity()) {
-      const firstInvalid = form.querySelector(":invalid");
-      form.querySelectorAll("input, select, textarea").forEach((el) => {
-        if (!el.validity.valid) {
-          el.classList.add("user-invalid-fallback");
-          el.setAttribute("aria-invalid", "true");
-        }
-      });
-      firstInvalid?.focus();
+    setServerError("");
+    if (riderName.trim().length < 2) {
+      setServerError("Укажите ваше имя (минимум 2 буквы)");
+      return;
+    }
+    if (!isPhoneComplete(phone)) {
+      setServerError("Введите 10 цифр телефона — например: 707 940 17 55");
       return;
     }
 
     setSubmitting(true);
-    setServerError("");
     try {
       const resp = await onBooked({
         slotId: slot.id,
-        riderName,
+        riderName: riderName.trim(),
         phone,
         ridersCount,
-        skillAngle,
         notes,
         planSummary,
       });
@@ -165,7 +129,7 @@ export function BookingModal({
                 </span>
                 <h2 id="modal-booking-title">
                   {result
-                    ? `Заявка ${result.booking.code} принята`
+                    ? `Заявка ${result.booking.code} закреплена`
                     : slot.tariffTitle}
                 </h2>
               </div>
@@ -182,14 +146,14 @@ export function BookingModal({
             {result ? (
               <div className="booking-confirmed">
                 <p className="confirm-lead">
-                  Окно закреплено за вами в расписании школы. Для фиксации брони
-                  согласуйте точку встречи с Артуром Ковалевским в WhatsApp и
-                  внесите предоплату 30% по счёту TipTop Pay.
+                  Окно сохранено в расписании школы (и в вашем личном кабинете,
+                  где дату можно переносить). Отправьте готовую карточку в
+                  WhatsApp для получения счёта TipTop Pay (30%):
                 </p>
 
                 <div className="confirm-grid">
                   <div>
-                    <span>Номер заявки</span>
+                    <span>Номер пропуска</span>
                     <strong>{result.booking.code}</strong>
                   </div>
                   <div>
@@ -219,7 +183,7 @@ export function BookingModal({
                     rel="noreferrer"
                     className="btn btn-yellow"
                   >
-                    Подтвердить в WhatsApp (+7 777 525 98 85)
+                    Подтвердить в WhatsApp ({SCHOOL_PHONE_DISPLAY})
                   </a>
                   <button
                     type="button"
@@ -231,13 +195,7 @@ export function BookingModal({
                 </div>
               </div>
             ) : (
-              <form
-                className="clean-form"
-                onSubmit={handleSubmit}
-                onBlur={(e) => syncAria(e.target, true)}
-                onInput={(e) => syncAria(e.target, false)}
-                onInvalid={(e) => syncAria(e.target, false)}
-              >
+              <form className="clean-form" onSubmit={handleSubmit}>
                 <div className="slot-info-bar">
                   <span>
                     {slot.dateLabel}, <strong>{slot.timeLabel}</strong>
@@ -251,9 +209,6 @@ export function BookingModal({
 
                 <div className="field-row">
                   <label htmlFor="book-name">Ваше имя *</label>
-                  <span id="book-name-hint" className="input-hint">
-                    Как к вам обращаться при согласовании места встречи
-                  </span>
                   <input
                     id="book-name"
                     name="name"
@@ -261,45 +216,31 @@ export function BookingModal({
                     required
                     minLength={2}
                     autoComplete="name"
-                    aria-describedby="book-name-hint"
-                    data-error="book-name-err"
                     value={riderName}
                     onChange={(e) => setRiderName(e.target.value)}
                     placeholder="Арман"
                   />
-                  <div id="book-name-err" className="input-error">
-                    <span role="img" aria-label="Ошибка">
-                      !
-                    </span>{" "}
-                    Укажите имя (минимум 2 символа).
-                  </div>
                 </div>
 
                 <div className="field-row">
                   <label htmlFor="book-phone">Телефон / WhatsApp *</label>
                   <span id="book-phone-hint" className="input-hint">
-                    Формат: +7 777 525 98 85 — отправим ссылку TipTop Pay и точку
-                    сбора
+                    Просто введите цифры номера — +7 и скобки подставятся сами
                   </span>
                   <input
                     id="book-phone"
                     name="phone"
                     type="tel"
+                    inputMode="tel"
                     required
-                    pattern="\+?[0-9][0-9\s\(\)\-]{8,20}"
                     autoComplete="tel"
                     aria-describedby="book-phone-hint"
-                    data-error="book-phone-err"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+7 701 000 00 00"
+                    onChange={(e) =>
+                      setPhone(formatPhoneInput(e.target.value, phone))
+                    }
+                    placeholder="707 940 17 55"
                   />
-                  <div id="book-phone-err" className="input-error">
-                    <span role="img" aria-label="Ошибка">
-                      !
-                    </span>{" "}
-                    Введите корректный номер телефона с кодом оператора.
-                  </div>
                 </div>
 
                 {isGroup && (
@@ -337,7 +278,7 @@ export function BookingModal({
                     maxLength={240}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Нужна помощь с прокатом доски и шлема на Шымбулаке"
+                    placeholder="Нужна помощь с прокатом доски и шлема"
                   />
                 </div>
 

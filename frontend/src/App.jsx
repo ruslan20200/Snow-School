@@ -1,26 +1,34 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { apiRequest, observeSections, sendTelemetry } from "./api.js";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  apiRequest,
+  buildWhatsAppUrl,
+  observeSections,
+  sendTelemetry,
+} from "./api.js";
 import { BrandHeader, MountainLogo } from "./BrandHeader.jsx";
 import { TurnSimulator } from "./TurnSimulator.jsx";
 import { BookingModal } from "./BookingModal.jsx";
+import { FloatingWhatsApp } from "./FloatingWhatsApp.jsx";
 
 export function HomePage({ currentUser, navigate }) {
   const [state, setState] = useState(null);
   const [error, setError] = useState("");
 
-  // Interactive filters
   const [activeDirectionId, setActiveDirectionId] = useState("svc-private");
-  const [discipline, setDiscipline] = useState("snowboard");
+  const [discipline, setDiscipline] = useState("all");
   const [formatFilter, setFormatFilter] = useState("all");
-  const [angle, setAngle] = useState(22);
-  const [filterByAngle, setFilterByAngle] = useState(false);
+  const [resortFilter, setResortFilter] = useState("all");
 
-  // Modal booking
+  // Booking modal for existing slot
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [modalDefaults, setModalDefaults] = useState({
     riders: 1,
     planSummary: "",
   });
+
+  // Readable Guide article dialog
+  const [openGuide, setOpenGuide] = useState(null);
+  const guideDialogRef = useRef(null);
 
   async function loadPublic() {
     try {
@@ -41,20 +49,25 @@ export function HomePage({ currentUser, navigate }) {
     return observeSections();
   }, [Boolean(state)]);
 
+  useEffect(() => {
+    const dlg = guideDialogRef.current;
+    if (!dlg) return;
+    if (openGuide) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [openGuide]);
+
   const visibleSlots = useMemo(() => {
     if (!state) return [];
     return state.slots.filter((s) => {
       if (formatFilter !== "all" && s.format !== formatFilter) return false;
       if (discipline !== "all" && s.discipline !== discipline) return false;
-      if (
-        filterByAngle &&
-        !(angle >= s.levelMin - 5 && angle <= s.levelMax + 5)
-      ) {
-        return false;
-      }
+      if (resortFilter !== "all" && s.resort !== resortFilter) return false;
       return true;
     });
-  }, [state, formatFilter, discipline, filterByAngle, angle]);
+  }, [state, formatFilter, discipline, resortFilter]);
 
   if (error) {
     return (
@@ -112,24 +125,23 @@ export function HomePage({ currentUser, navigate }) {
 
   function jumpSchedule(fmt) {
     setFormatFilter(fmt);
-    setFilterByAngle(false);
     document.getElementById("schedule")?.scrollIntoView({ behavior: "smooth" });
+  }
+
+  function jumpCustomBuilder() {
+    document.getElementById("simulator")?.scrollIntoView({ behavior: "smooth" });
   }
 
   return (
     <div className="page-shell">
-      <a href="#schedule" className="skip-to-main">
-        Перейти к расписанию и записи
+      <a href="#simulator" className="skip-to-main">
+        Перейти к конструктору занятия
       </a>
 
       <BrandHeader
         currentUser={currentUser}
         navigate={navigate}
-        onOpenBooking={() =>
-          document
-            .getElementById("schedule")
-            ?.scrollIntoView({ behavior: "smooth" })
-        }
+        onOpenBooking={jumpCustomBuilder}
       />
 
       {isStorm && (
@@ -143,7 +155,7 @@ export function HomePage({ currentUser, navigate }) {
       )}
 
       <main>
-        {/* 1. HERO — Full-bleed authentic snow-school.kz visual + immediate Individual & Group clarity */}
+        {/* 1. HERO */}
         <section
           className="hero-editorial"
           data-track-section="hero"
@@ -180,7 +192,6 @@ export function HomePage({ currentUser, navigate }) {
 
             <p className="hero-description">{settings.heroLead}</p>
 
-            {/* Immediate Individual vs Group architectural split */}
             <div className="hero-lesson-strip">
               <div className="lesson-strip-col border-yellow">
                 <div className="strip-head">
@@ -188,15 +199,15 @@ export function HomePage({ currentUser, navigate }) {
                   <span className="price-accent-yellow">от 45 000 ₸</span>
                 </div>
                 <p>
-                  Сноуборд и горные лыжи: 1,5 часа (45 000 ₸), 2 часа (60 000 ₸),
-                  полдня 3 ч, полный день 6 ч и вечернее катание.
+                  Сноуборд и горные лыжи: выбирайте готовый слот или назначьте
+                  свою дату и удобное время старта (1,5–6 часов).
                 </p>
                 <button
                   type="button"
                   className="text-cta-yellow"
-                  onClick={() => jumpSchedule("individual")}
+                  onClick={jumpCustomBuilder}
                 >
-                  Смотреть индивидуальные окна →
+                  Назначить своё время 1-на-1 →
                 </button>
               </div>
 
@@ -206,25 +217,25 @@ export function HomePage({ currentUser, navigate }) {
                   <span className="price-accent-cyan">40 000 ₸ / чел.</span>
                 </div>
                 <p>
-                  2 часа практики в мини-группе одного уровня — со своей компанией
-                  друзей, семьёй или по набору школы.
+                  2 часа практики в мини-группе одного уровня — присоединяйтесь
+                  к набору или создайте группу под время вашей компании.
                 </p>
                 <button
                   type="button"
                   className="text-cta-cyan"
                   onClick={() => jumpSchedule("group")}
                 >
-                  Проверить свободные места в группах →
+                  Свободные места в группах →
                 </button>
               </div>
             </div>
 
             <div className="hero-cta-row">
-              <a href="#schedule" className="btn btn-yellow">
-                Записаться на занятие
+              <a href="#simulator" className="btn btn-yellow">
+                Собрать своё занятие
               </a>
-              <a href="#simulator" className="btn btn-outline-light">
-                Рассчитать формат и склон
+              <a href="#schedule" className="btn btn-outline-light">
+                Готовое расписание
               </a>
               <span className="hero-resorts-inline">
                 Шымбулак · Ак-Булак · Ой-Карагай · Лесная Сказка
@@ -233,7 +244,7 @@ export function HomePage({ currentUser, navigate }) {
           </div>
         </section>
 
-        {/* 2. DIRECTIONS — All 5 real snow-school.kz directions in editorial layout */}
+        {/* 2. DIRECTIONS */}
         <section
           id="directions"
           data-track-section="directions"
@@ -313,25 +324,15 @@ export function HomePage({ currentUser, navigate }) {
                     <button
                       type="button"
                       className="btn btn-cyan"
-                      onClick={() => {
-                        if (currentDirection.discipline !== "both") {
-                          setDiscipline(currentDirection.discipline);
-                        }
-                        if (
-                          ["individual", "group", "kids"].includes(
-                            currentDirection.format
-                          )
-                        ) {
-                          jumpSchedule(currentDirection.format);
-                        } else {
-                          jumpSchedule("all");
-                        }
-                      }}
+                      onClick={jumpCustomBuilder}
                     >
-                      Выбрать время по этому направлению
+                      Собрать расписание по этому направлению
                     </button>
                     <a
-                      href={`https://wa.me/${settings.whatsappNumber}`}
+                      href={buildWhatsAppUrl(
+                        `Здравствуйте! Интересует направление «${currentDirection.title}». Подскажите свободное время.`,
+                        settings.whatsappNumber
+                      )}
                       target="_blank"
                       rel="noreferrer"
                       className="btn btn-outline"
@@ -345,7 +346,7 @@ export function HomePage({ currentUser, navigate }) {
           </div>
         </section>
 
-        {/* 3. PRICES — Exact snow-school.kz tariff ledger */}
+        {/* 3. PRICES (Desktop table + clean mobile stacked cards so 390px never overflows!) */}
         <section
           id="prices"
           data-track-section="prices"
@@ -381,29 +382,29 @@ export function HomePage({ currentUser, navigate }) {
                     const isGrp = t.format === "group";
                     return (
                       <tr key={t.id}>
-                        <td>
+                        <td data-label="Формат">
                           <strong>{t.title}</strong>
                           <div className="cell-sub">{t.subtitle}</div>
                         </td>
-                        <td>{t.durationLabel}</td>
-                        <td>{t.pricingUnit}</td>
-                        <td>
+                        <td data-label="Длительность">{t.durationLabel}</td>
+                        <td data-label="Состав">{t.pricingUnit}</td>
+                        <td data-label="Стоимость">
                           <strong
                             className={isGrp ? "text-cyan" : "text-yellow"}
                           >
                             {t.priceKzt.toLocaleString("ru-RU")} ₸
                           </strong>
                         </td>
-                        <td>
+                        <td data-label="Предоплата 30%">
                           {Math.round(t.priceKzt * 0.3).toLocaleString("ru-RU")} ₸
                         </td>
                         <td className="td-right">
                           <button
                             type="button"
                             className="table-action-link"
-                            onClick={() => jumpSchedule(t.format)}
+                            onClick={jumpCustomBuilder}
                           >
-                            К расписанию →
+                            Выбрать время →
                           </button>
                         </td>
                       </tr>
@@ -419,32 +420,25 @@ export function HomePage({ currentUser, navigate }) {
                 прокате.
               </span>
               <span>
-                Внетрассовое катание с гидом (полный день, обязательны бипер, щуп и
-                лопата) рассчитывается индивидуально по маршруту.
+                Перенести дату или добавить участников после записи можно в личном
+                кабинете на сайте.
               </span>
             </div>
           </div>
         </section>
 
-        {/* 4. TURN & SLOPE SIMULATOR + ADVISOR */}
+        {/* 4. INTERACTIVE TRIP BUILDER & LIVE SNOW PASS */}
         <TurnSimulator
-          angle={angle}
-          onAngleChange={setAngle}
-          discipline={discipline === "all" ? "snowboard" : discipline}
-          onDisciplineChange={(d) => setDiscipline(d)}
-          weatherMode={settings.weatherMode}
+          currentUser={currentUser}
+          tariffs={tariffs}
+          resorts={resorts}
           slots={slots}
-          onSelectSlot={openBookingForSlot}
-          onFilterByAngle={() => {
-            setFilterByAngle(true);
-            setFormatFilter("all");
-            document
-              .getElementById("schedule")
-              ?.scrollIntoView({ behavior: "smooth" });
-          }}
+          weatherMode={settings.weatherMode}
+          onBookingCreated={loadPublic}
+          onSelectExistingSlot={openBookingForSlot}
         />
 
-        {/* 5. LIVE SCHEDULE & BOOKING */}
+        {/* 5. LIVE SCHEDULE WITH RESORT FILTER + CUSTOM TIME SHORTCUT */}
         <section
           id="schedule"
           data-track-section="schedule"
@@ -453,95 +447,117 @@ export function HomePage({ currentUser, navigate }) {
           <div className="wrap">
             <div className="section-heading-row">
               <div>
-                <span className="kicker-line">ОНЛАЙН-РАСПИСАНИЕ И ЗАПИСЬ</span>
-                <h2>Свободные окна инструкторов</h2>
+                <span className="kicker-line">ОТКРЫТЫЕ ОКНА ШКОЛЫ</span>
+                <h2>Готовое расписание групп и инструкторов</h2>
               </div>
 
-              <div className="filter-controls-row">
-                <div className="segmented-switch" role="group" aria-label="Формат">
-                  <button
-                    type="button"
-                    className={formatFilter === "all" ? "active" : ""}
-                    onClick={() => setFormatFilter("all")}
-                  >
-                    Все форматы
-                  </button>
-                  <button
-                    type="button"
-                    className={formatFilter === "individual" ? "active" : ""}
-                    onClick={() => setFormatFilter("individual")}
-                  >
-                    Индивидуально
-                  </button>
-                  <button
-                    type="button"
-                    className={formatFilter === "group" ? "active" : ""}
-                    onClick={() => setFormatFilter("group")}
-                  >
-                    Группы 2–5 чел.
-                  </button>
-                  <button
-                    type="button"
-                    className={formatFilter === "kids" ? "active" : ""}
-                    onClick={() => setFormatFilter("kids")}
-                  >
-                    Дети с 5 лет
-                  </button>
-                </div>
+              <button
+                type="button"
+                className="btn btn-yellow"
+                onClick={jumpCustomBuilder}
+              >
+                + Назначить свою дату и время
+              </button>
+            </div>
 
-                <div className="segmented-switch" role="group" aria-label="Снаряд">
-                  <button
-                    type="button"
-                    className={discipline === "all" ? "active" : ""}
-                    onClick={() => setDiscipline("all")}
-                  >
-                    Все
-                  </button>
-                  <button
-                    type="button"
-                    className={discipline === "snowboard" ? "active" : ""}
-                    onClick={() => setDiscipline("snowboard")}
-                  >
-                    Сноуборд
-                  </button>
-                  <button
-                    type="button"
-                    className={discipline === "ski" ? "active" : ""}
-                    onClick={() => setDiscipline("ski")}
-                  >
-                    Горные лыжи
-                  </button>
-                </div>
-
-                {filterByAngle && (
-                  <button
-                    type="button"
-                    className="clear-filter-btn"
-                    onClick={() => setFilterByAngle(false)}
-                  >
-                    Угол {angle}° ✕
-                  </button>
+            <div className="schedule-filters-stack">
+              <div className="segmented-switch" role="group" aria-label="Курорт">
+                {["all", "Шымбулак", "Ак-Булак", "Ой-Карагай", "Лесная Сказка"].map(
+                  (r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      className={resortFilter === r ? "active" : ""}
+                      onClick={() => setResortFilter(r)}
+                    >
+                      {r === "all" ? "Все курорты" : r}
+                    </button>
+                  )
                 )}
+              </div>
+
+              <div className="segmented-switch" role="group" aria-label="Формат">
+                <button
+                  type="button"
+                  className={formatFilter === "all" ? "active" : ""}
+                  onClick={() => setFormatFilter("all")}
+                >
+                  Все форматы
+                </button>
+                <button
+                  type="button"
+                  className={formatFilter === "individual" ? "active" : ""}
+                  onClick={() => setFormatFilter("individual")}
+                >
+                  Индивидуально
+                </button>
+                <button
+                  type="button"
+                  className={formatFilter === "group" ? "active" : ""}
+                  onClick={() => setFormatFilter("group")}
+                >
+                  Группы 2–5 чел.
+                </button>
+                <button
+                  type="button"
+                  className={formatFilter === "kids" ? "active" : ""}
+                  onClick={() => setFormatFilter("kids")}
+                >
+                  Дети с 5 лет
+                </button>
+              </div>
+
+              <div className="segmented-switch" role="group" aria-label="Снаряд">
+                <button
+                  type="button"
+                  className={discipline === "all" ? "active" : ""}
+                  onClick={() => setDiscipline("all")}
+                >
+                  Все снаряды
+                </button>
+                <button
+                  type="button"
+                  className={discipline === "snowboard" ? "active" : ""}
+                  onClick={() => setDiscipline("snowboard")}
+                >
+                  Сноуборд
+                </button>
+                <button
+                  type="button"
+                  className={discipline === "ski" ? "active" : ""}
+                  onClick={() => setDiscipline("ski")}
+                >
+                  Горные лыжи
+                </button>
               </div>
             </div>
 
             {visibleSlots.length === 0 ? (
               <div className="empty-panel">
                 <p>
-                  По выбранному фильтру свободных окон нет — сбросьте фильтр или
-                  напишите Артуру Ковалевскому в WhatsApp для согласования времени.
+                  На выбранный фильтр готовых групповых окон нет — создайте заявку
+                  на своё удобное время в конструкторе выше!
                 </p>
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={() => {
-                    setFormatFilter("all");
-                    setDiscipline("all");
-                    setFilterByAngle(false);
-                  }}
-                >
-                  Показать все окна
-                </button>
+                <div className="row-actions" style={{ justifyContent: "center" }}>
+                  <button
+                    type="button"
+                    className="btn btn-yellow"
+                    onClick={jumpCustomBuilder}
+                  >
+                    Назначить своё время
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => {
+                      setFormatFilter("all");
+                      setDiscipline("all");
+                      setResortFilter("all");
+                    }}
+                  >
+                    Сбросить фильтры
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="slots-editorial-grid">
@@ -628,7 +644,7 @@ export function HomePage({ currentUser, navigate }) {
           </div>
         </section>
 
-        {/* 6. 4 RESORTS + GUIDES + PARTNER ALMATY-TRAVEL.KZ */}
+        {/* 6. RESORTS + CLICKABLE GUIDES + PARTNER */}
         <section
           id="resorts"
           data-track-section="resorts"
@@ -671,16 +687,23 @@ export function HomePage({ currentUser, navigate }) {
 
             <div className="guides-and-partner">
               <div className="guides-col">
-                <span className="small-caps-label">ПАМЯТКИ ПЕРЕД ВЫЕЗДОМ В ГОРЫ</span>
+                <span className="small-caps-label">
+                  ПАМЯТКИ ПЕРЕД ВЫЕЗДОМ В ГОРЫ (НАЖМИТЕ, ЧТОБЫ ПРОЧИТАТЬ)
+                </span>
                 <div className="guides-list">
                   {guides.map((g) => (
-                    <article key={g.id} className="guide-row">
+                    <button
+                      key={g.id}
+                      type="button"
+                      className="guide-row guide-clickable"
+                      onClick={() => setOpenGuide(g)}
+                    >
                       <div>
                         <h4>{g.title}</h4>
                         <p>{g.summary}</p>
                       </div>
-                      <span className="guide-time">{g.readMin}</span>
-                    </article>
+                      <span className="guide-time">Читать · {g.readMin} →</span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -707,7 +730,7 @@ export function HomePage({ currentUser, navigate }) {
           </div>
         </section>
 
-        {/* 7. FAQ & DIRECT CONTACT ARTUR KOVALEVSKIY */}
+        {/* 7. FAQ & DIRECT CONTACT */}
         <section id="faq" data-track-section="faq" className="editorial-section">
           <div className="wrap faq-contact-grid">
             <div>
@@ -727,8 +750,8 @@ export function HomePage({ currentUser, navigate }) {
               <span className="small-caps-label">ПРЯМАЯ СВЯЗЬ СО ШКОЛОЙ</span>
               <h3>{settings.contactPerson}</h3>
               <p className="muted-text">
-                Согласование даты, точки встречи у канатной дороги и расчёт
-                нестандартных программ (дети, фрирайд, большие семьи).
+                Быстрое согласование вашей даты, точки встречи у канатной дороги и
+                расчёт детских и фрирайд-программ в WhatsApp.
               </p>
               <a
                 href={`tel:+${settings.whatsappNumber}`}
@@ -738,15 +761,18 @@ export function HomePage({ currentUser, navigate }) {
               </a>
               <div className="stack-btns">
                 <a
-                  href={`https://wa.me/${settings.whatsappNumber}`}
+                  href={buildWhatsAppUrl(
+                    "Здравствуйте! Пишу с сайта Almaty Snowboard School — хочу записаться на занятие.",
+                    settings.whatsappNumber
+                  )}
                   target="_blank"
                   rel="noreferrer"
                   className="btn btn-yellow btn-block"
                 >
                   Написать в WhatsApp
                 </a>
-                <a href="#schedule" className="btn btn-outline btn-block">
-                  Выбрать время в расписании
+                <a href="#simulator" className="btn btn-outline btn-block">
+                  Собрать своё расписание
                 </a>
               </div>
             </aside>
@@ -773,7 +799,7 @@ export function HomePage({ currentUser, navigate }) {
           <div className="footer-nav-col">
             <a href="#directions">Индивидуальные и групповые занятия</a>
             <a href="#prices">Тарифы и предоплата TipTop Pay</a>
-            <a href="#resorts">Шымбулак · Ак-Булак · Ой-Карагай · Лесная Сказка</a>
+            <a href="#simulator">Назначить свою дату и время</a>
           </div>
 
           <div className="footer-nav-col">
@@ -799,15 +825,76 @@ export function HomePage({ currentUser, navigate }) {
         </div>
       </footer>
 
+      {/* Readable Guide Modal */}
+      <dialog
+        ref={guideDialogRef}
+        {...{ closedby: "any" }}
+        className="editorial-dialog guide-dialog"
+        onClose={() => setOpenGuide(null)}
+      >
+        {openGuide && (
+          <div className="dialog-body">
+            <div className="dialog-header">
+              <div>
+                <span className="kicker-line">
+                  ПАМЯТКА УЧЕНИКА · ЧТЕНИЕ {openGuide.readMin}
+                </span>
+                <h2>{openGuide.title}</h2>
+              </div>
+              <button
+                type="button"
+                className="dialog-close"
+                onClick={() => setOpenGuide(null)}
+                aria-label="Закрыть статью"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="guide-article-content">
+              {(openGuide.sections || []).map((sec) => (
+                <div key={sec.heading} className="guide-sec-block">
+                  <h3>{sec.heading}</h3>
+                  <p>{sec.body}</p>
+                </div>
+              ))}
+            </div>
+            <div className="dialog-footer-btns">
+              <button
+                type="button"
+                className="btn btn-yellow"
+                onClick={() => {
+                  setOpenGuide(null);
+                  jumpCustomBuilder();
+                }}
+              >
+                Собрать своё занятие
+              </button>
+              <a
+                href={buildWhatsAppUrl(
+                  `Здравствуйте! Прочитал памятку «${openGuide.title}», хочу уточнить вопрос перед выездом.`,
+                  settings.whatsappNumber
+                )}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-outline"
+              >
+                Задать вопрос в WhatsApp
+              </a>
+            </div>
+          </div>
+        )}
+      </dialog>
+
       <BookingModal
         slot={selectedSlot}
         currentUser={currentUser}
         defaultRiders={modalDefaults.riders}
-        skillAngle={angle}
         planSummary={modalDefaults.planSummary}
         onClose={() => setSelectedSlot(null)}
         onBooked={submitBooking}
       />
+
+      <FloatingWhatsApp whatsappNumber={settings.whatsappNumber} />
     </div>
   );
 }
