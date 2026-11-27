@@ -44,9 +44,9 @@ export function AuthPage({ currentUser, onAuthSuccess, navigate }) {
       onAuthSuccess(res.user);
       const returnTo = sessionStorage.getItem("snow_return_to");
       sessionStorage.removeItem("snow_return_to");
-      if (res.user.role === "admin") navigate("/admin");
+      if (returnTo) navigate(returnTo);
+      else if (res.user.role === "admin") navigate("/admin");
       else if (res.user.role === "dispatcher") navigate("/dispatch");
-      else if (returnTo) navigate(returnTo);
       else navigate("/account");
     } catch (err) {
       setError(err.message);
@@ -94,9 +94,9 @@ export function AuthPage({ currentUser, onAuthSuccess, navigate }) {
       onAuthSuccess(res.user);
       const returnTo = sessionStorage.getItem("snow_return_to");
       sessionStorage.removeItem("snow_return_to");
-      if (res.user.role === "admin") navigate("/admin");
+      if (returnTo) navigate(returnTo);
+      else if (res.user.role === "admin") navigate("/admin");
       else if (res.user.role === "dispatcher") navigate("/dispatch");
-      else if (returnTo) navigate(returnTo);
       else navigate("/account");
     } catch (err) {
       setError(err.message);
@@ -607,28 +607,23 @@ export function AccountPage({ currentUser, onLogout, navigate }) {
                               <input
                                 id={`rs-date-${b.code}`}
                                 type="date"
+                                min={new Date().toISOString().slice(0, 10)}
                                 value={newDate}
                                 onChange={(e) => setNewDate(e.target.value)}
                               />
                             </div>
                             <div className="field-row">
                               <label htmlFor={`rs-time-${b.code}`}>
-                                Удобное время
+                                Точное время
                               </label>
-                              <select
+                              <input
                                 id={`rs-time-${b.code}`}
+                                type="time"
+                                min="08:30"
+                                max="21:00"
                                 value={newTime}
                                 onChange={(e) => setNewTime(e.target.value)}
-                              >
-                                <option value="09:00">09:00</option>
-                                <option value="10:30">10:30</option>
-                                <option value="12:00">12:00</option>
-                                <option value="14:00">14:00</option>
-                                <option value="16:00">16:00</option>
-                                <option value="19:00 (Ночное)">
-                                  19:00 (Ночное)
-                                </option>
-                              </select>
+                              />
                             </div>
                             <button
                               type="button"

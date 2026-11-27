@@ -83,6 +83,11 @@ export function createApiHandler({ dataDir } = {}) {
       }
 
       if (path === "/api/advisor" && req.method === "POST") {
+        if (!currentUser) {
+          return send(401, {
+            error: "Войдите в аккаунт, чтобы пользоваться подбором с Gemini AI",
+          });
+        }
         const body = await readJson(req).catch(() => ({}));
         const state = store.publicState();
         if (body.visitId) {

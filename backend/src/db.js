@@ -994,6 +994,8 @@ export function openSchoolDb(filePath) {
       let nextRiders = row.riders_count;
       let nextTotal = row.total_kzt;
       let nextPrepay = row.prepay_kzt;
+      let nextTariffId = row.tariff_id;
+      let nextFormat = row.format;
 
       if (
         Number.isInteger(patch.ridersCount) &&
@@ -1001,11 +1003,13 @@ export function openSchoolDb(filePath) {
         patch.ridersCount <= 5 &&
         patch.ridersCount !== row.riders_count
       ) {
-        const tRow = db
-          .prepare("SELECT published FROM tariffs WHERE id = ?")
-          .get(row.tariff_id);
-        const tariff = tRow ? JSON.parse(tRow.published) : null;
         if (nextSlotId && row.format === "group") {
+          if (patch.ridersCount < 2) {
+            db.exec("ROLLBACK");
+            return {
+              error: "В групповом окне минимум 2 участника (или перенесите запись на своё индивидуальное время)",
+            };
+          }
           const slot = db
             .prepare("SELECT * FROM slots WHERE id = ?")
             .get(nextSlotId);
@@ -1025,12 +1029,23 @@ export function openSchoolDb(filePath) {
             nextSeatsReserved = patch.ridersCount;
           }
         }
+
         nextRiders = patch.ridersCount;
-        if (tariff) {
-          nextTotal =
-            row.format === "group" || nextRiders >= 2
-              ? 40000 * nextRiders
-              : tariff.priceKzt;
+        if (row.format !== "kids") {
+          if (nextRiders >= 2) {
+            nextTariffId = "grp-120";
+            nextFormat = "group";
+            nextTotal = 40000 * nextRiders;
+          } else {
+            nextTariffId =
+              row.tariff_id === "grp-120" ? "ind-120" : row.tariff_id;
+            nextFormat = "individual";
+            const tRow = db
+              .prepare("SELECT published FROM tariffs WHERE id = ?")
+              .get(nextTariffId);
+            const tariff = tRow ? JSON.parse(tRow.published) : null;
+            nextTotal = tariff ? tariff.priceKzt : 60000;
+          }
           nextPrepay = Math.round(nextTotal * 0.3);
         }
       }
@@ -1038,14 +1053,16 @@ export function openSchoolDb(filePath) {
       db.prepare(`
         UPDATE bookings
         SET slot_id = ?, is_custom_schedule = ?, custom_date = ?, custom_time = ?,
-            riders_count = ?, seats_reserved = ?, total_kzt = ?, prepay_kzt = ?,
-            checklist_json = ?
+            tariff_id = ?, format = ?, riders_count = ?, seats_reserved = ?,
+            total_kzt = ?, prepay_kzt = ?, checklist_json = ?
         WHERE code = ?
       `).run(
         nextSlotId,
         nextIsCustom,
         nextDate,
         nextTime,
+        nextTariffId,
+        nextFormat,
         nextRiders,
         nextSeatsReserved,
         nextTotal,

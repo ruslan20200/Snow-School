@@ -18,6 +18,7 @@ export function HomePage({ currentUser, navigate }) {
   const [discipline, setDiscipline] = useState("all");
   const [formatFilter, setFormatFilter] = useState("all");
   const [resortFilter, setResortFilter] = useState("all");
+  const [builderPreset, setBuilderPreset] = useState(null);
 
   // Booking modal for existing slot
   const [selectedSlot, setSelectedSlot] = useState(null);
@@ -46,6 +47,12 @@ export function HomePage({ currentUser, navigate }) {
 
   useEffect(() => {
     if (!state) return;
+    if (window.location.hash) {
+      const targetId = window.location.hash.slice(1);
+      setTimeout(() => {
+        document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth" });
+      }, 40);
+    }
     return observeSections();
   }, [Boolean(state)]);
 
@@ -128,8 +135,12 @@ export function HomePage({ currentUser, navigate }) {
     document.getElementById("schedule")?.scrollIntoView({ behavior: "smooth" });
   }
 
-  function jumpCustomBuilder() {
-    document.getElementById("simulator")?.scrollIntoView({ behavior: "smooth" });
+  function jumpCustomBuilder(preset = null, focusTime = false) {
+    if (preset && typeof preset === "object" && !preset.nativeEvent) {
+      setBuilderPreset({ ...preset, ts: Date.now() });
+    }
+    const targetId = focusTime ? "step-custom-time" : "simulator";
+    document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth" });
   }
 
   return (
@@ -205,7 +216,12 @@ export function HomePage({ currentUser, navigate }) {
                 <button
                   type="button"
                   className="text-cta-yellow"
-                  onClick={jumpCustomBuilder}
+                  onClick={() =>
+                    jumpCustomBuilder(
+                      { who: "solo", ridersCount: 1, durationId: "ind-90" },
+                      true
+                    )
+                  }
                 >
                   Назначить своё время 1-на-1 →
                 </button>
@@ -324,9 +340,33 @@ export function HomePage({ currentUser, navigate }) {
                     <button
                       type="button"
                       className="btn btn-cyan"
-                      onClick={jumpCustomBuilder}
+                      onClick={() => {
+                        const preset = {
+                          discipline:
+                            currentDirection.discipline === "ski"
+                              ? "ski"
+                              : "snowboard",
+                        };
+                        if (currentDirection.format === "group") {
+                          preset.who = "pair";
+                          preset.ridersCount = 2;
+                        } else if (currentDirection.format === "kids") {
+                          preset.who = "kids";
+                          preset.ridersCount = 1;
+                        } else if (currentDirection.format === "freeride") {
+                          preset.who = "solo";
+                          preset.ridersCount = 1;
+                          preset.exp = "freeride";
+                          preset.durationId = "ind-fullday";
+                        } else {
+                          preset.who = "solo";
+                          preset.ridersCount = 1;
+                          preset.durationId = "ind-90";
+                        }
+                        jumpCustomBuilder(preset, true);
+                      }}
                     >
-                      Собрать расписание по этому направлению
+                      Назначить своё время по этому направлению
                     </button>
                     <a
                       href={buildWhatsAppUrl(
@@ -402,9 +442,32 @@ export function HomePage({ currentUser, navigate }) {
                           <button
                             type="button"
                             className="table-action-link"
-                            onClick={jumpCustomBuilder}
+                            onClick={() => {
+                              if (t.format === "group") {
+                                jumpCustomBuilder(
+                                  { who: "pair", ridersCount: 2 },
+                                  true
+                                );
+                              } else if (t.format === "kids") {
+                                jumpCustomBuilder(
+                                  { who: "kids", ridersCount: 1 },
+                                  true
+                                );
+                              } else {
+                                jumpCustomBuilder(
+                                  {
+                                    who: "solo",
+                                    ridersCount: 1,
+                                    durationId: t.id,
+                                    startTime:
+                                      t.id === "ind-night" ? "19:00" : undefined,
+                                  },
+                                  true
+                                );
+                              }
+                            }}
                           >
-                            Выбрать время →
+                            Назначить своё время →
                           </button>
                         </td>
                       </tr>
@@ -435,6 +498,7 @@ export function HomePage({ currentUser, navigate }) {
           resorts={resorts}
           slots={slots}
           weatherMode={settings.weatherMode}
+          builderPreset={builderPreset}
           onBookingCreated={loadPublic}
           onSelectExistingSlot={openBookingForSlot}
         />

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   apiRequest,
   formatPhoneInput,
@@ -7,9 +7,24 @@ import {
   sendTelemetry,
 } from "./api.js";
 
+function todayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
 function defaultTomorrowIso() {
   const d = new Date(Date.now() + 86400000);
   return d.toISOString().slice(0, 10);
+}
+
+const DRAFT_STORAGE_KEY = "snow_builder_draft_v2";
+
+function loadSavedDraft() {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
 }
 
 const WHO_OPTIONS = [
@@ -62,14 +77,7 @@ const EXP_OPTIONS = [
   },
 ];
 
-const START_TIMES = [
-  "09:00",
-  "10:30",
-  "12:00",
-  "13:30",
-  "15:00",
-  "19:00 (Ночное)",
-];
+const QUICK_TIMES = ["09:00", "10:30", "12:00", "13:30", "15:00", "19:00"];
 
 export function TurnSimulator({
   currentUser,
@@ -78,57 +86,109 @@ export function TurnSimulator({
   resorts,
   slots,
   weatherMode,
+  builderPreset,
   onBookingCreated,
   onSelectExistingSlot,
 }) {
-  const [who, setWho] = useState("pair");
-  const [ridersCount, setRidersCount] = useState(2);
-  const [discipline, setDiscipline] = useState("snowboard");
-  const [exp, setExp] = useState("beginner");
-  const [resortName, setResortName] = useState("Шымбулак");
+  const saved = useMemo(() => loadSavedDraft(), []);
 
-  // Schedule mode: 'custom' ("Своё расписание" — primary killer feature!) or 'slots' ("Готовые окна")
+  const [who, setWho] = useState(saved?.who || "solo");
+  const [ridersCount, setRidersCount] = useState(saved?.ridersCount || 1);
+  const [discipline, setDiscipline] = useState(saved?.discipline || "snowboard");
+  const [exp, setExp] = useState(saved?.exp || "beginner");
+  const [resortName, setResortName] = useState(saved?.resortName || "Шымбулак");
+
   const [timeMode, setTimeMode] = useState("custom");
-  const [customDate, setCustomDate] = useState(defaultTomorrowIso);
-  const [customStartTime, setCustomStartTime] = useState("10:30");
-  const [selectedDurationId, setSelectedDurationId] = useState("ind-120");
+  const [customDate, setCustomDate] = useState(
+    saved?.customDate && saved.customDate >= todayIso()
+      ? saved.customDate
+      : defaultTomorrowIso()
+  );
+  const [customStartTime, setCustomStartTime] = useState(
+    saved?.customStartTime || "10:30"
+  );
+  const [selectedDurationId, setSelectedDurationId] = useState(
+    saved?.selectedDurationId || "ind-90"
+  );
 
   // Inline booking fields inside the Live Snow Pass
   const [riderName, setRiderName] = useState(currentUser?.name || "");
   const [phone, setPhone] = useState(currentUser?.phone || "");
+  const [notes, setNotes] = useState(saved?.notes || "");
+  const [bookingBusy, setBookingBusy] = useState(false);
+  const [bookingErr, setBookingErr] = useState("");
+  const [bookedResult, setBookedResult] = useState(null);
 
-  React.useEffect(() => {
+  // Gemini AI bar (strictly requires logged-in account!)
+  const [aiText, setAiText] = useState(saved?.aiText || "");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const [aiCoachTip, setAiCoachTip] = useState("");
+  const [aiCustomSteps, setAiCustomSteps] = useState(null);
+
+  useEffect(() => {
     if (currentUser) {
       setRiderName((prev) => prev || currentUser.name || "");
       setPhone((prev) => prev || currentUser.phone || "");
     }
   }, [currentUser]);
-  const [notes, setNotes] = useState("");
-  const [bookingBusy, setBookingBusy] = useState(false);
-  const [bookingErr, setBookingErr] = useState("");
-  const [bookedResult, setBookedResult] = useState(null);
 
-  // Optional 1-line AI natural language quick-fill
-  const [aiText, setAiText] = useState("");
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiCoachTip, setAiCoachTip] = useState("");
-  const [aiCustomSteps, setAiCustomSteps] = useState(null);
+  // Apply preset when user clicks a specific tariff or direction anywhere on the page!
+  useEffect(() => {
+    if (!builderPreset) return;
+    if (builderPreset.who) setWho(builderPreset.who);
+    if (builderPreset.ridersCount) setRidersCount(builderPreset.ridersCount);
+    if (builderPreset.discipline) setDiscipline(builderPreset.discipline);
+    if (builderPreset.exp) setExp(builderPreset.exp);
+    if (builderPreset.durationId) setSelectedDurationId(builderPreset.durationId);
+    if (builderPreset.startTime) setCustomStartTime(builderPreset.startTime);
+    setTimeMode("custom");
+    setBookedResult(null);
+  }, [builderPreset]);
+
+  // Persist user's assembled custom schedule across login/register redirects!
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          who,
+          ridersCount,
+          discipline,
+          exp,
+          resortName,
+          customDate,
+          customStartTime,
+          selectedDurationId,
+          notes,
+          aiText,
+        })
+      );
+    } catch {}
+  }, [
+    who,
+    ridersCount,
+    discipline,
+    exp,
+    resortName,
+    customDate,
+    customStartTime,
+    selectedDurationId,
+    notes,
+    aiText,
+  ]);
 
   const activeResort =
     resorts.find((r) => r.name === resortName) || resorts[0] || {};
-  const activeExp =
-    EXP_OPTIONS.find((e) => e.id === exp) || EXP_OPTIONS[0];
+  const activeExp = EXP_OPTIONS.find((e) => e.id === exp) || EXP_OPTIONS[0];
 
-  // Pick exact tariff based on selections
   const activeTariff = useMemo(() => {
     const byId = Object.fromEntries(tariffs.map((t) => [t.id, t]));
     if (who === "kids") return byId["kids-90"] || tariffs[0];
     if (exp === "freeride") return byId["ind-fullday"] || tariffs[0];
-    if (customStartTime.startsWith("19:00") && ridersCount === 1) {
-      return byId["ind-night"] || byId["ind-120"] || tariffs[0];
-    }
-    if (ridersCount >= 2) {
-      return byId["grp-120"] || tariffs[0];
+    if (ridersCount >= 2) return byId["grp-120"] || tariffs[0];
+    if (customStartTime >= "18:30" && selectedDurationId !== "ind-night") {
+      return byId["ind-night"] || byId[selectedDurationId] || tariffs[0];
     }
     return byId[selectedDurationId] || byId["ind-90"] || tariffs[0];
   }, [tariffs, who, exp, customStartTime, ridersCount, selectedDurationId]);
@@ -164,6 +224,9 @@ export function TurnSimulator({
   function selectWho(opt) {
     setWho(opt.id);
     setRidersCount(opt.defaultCount);
+    if (opt.id === "solo" && selectedDurationId === "grp-120") {
+      setSelectedDurationId("ind-90");
+    }
     setBookedResult(null);
     sendTelemetry({
       section: "simulator",
@@ -175,7 +238,16 @@ export function TurnSimulator({
 
   async function handleSmartFill(e) {
     e.preventDefault();
-    if (!aiText.trim()) return;
+    setAiError("");
+    if (!currentUser) {
+      sessionStorage.setItem("snow_return_to", "/#simulator");
+      navigate?.("/login");
+      return;
+    }
+    if (!aiText.trim()) {
+      setAiError("Напишите коротко ваш запрос — например: «Вдвоём на лыжах завтра в 12:00 на Ак-Булак»");
+      return;
+    }
     setAiBusy(true);
     try {
       const res = await apiRequest("advisor", {
@@ -197,25 +269,43 @@ export function TurnSimulator({
         setWho(c === 1 ? "solo" : c === 2 ? "pair" : "friends");
       }
       if (res.parsed?.exp) setExp(res.parsed.exp);
-      if (res.parsed?.startTime) setCustomStartTime(res.parsed.startTime);
+      if (res.parsed?.startTime) {
+        setCustomStartTime(res.parsed.startTime.slice(0, 5));
+      }
       if (res.parsed?.durationId) setSelectedDurationId(res.parsed.durationId);
       setAiCoachTip(res.recommendation?.coachTip || "");
       setAiCustomSteps(res.recommendation?.steps || null);
       setTimeMode("custom");
       setBookedResult(null);
-    } catch {}
-    setAiBusy(false);
+    } catch (err) {
+      setAiError(err.message);
+    } finally {
+      setAiBusy(false);
+    }
   }
 
   async function submitCustomPass(e) {
     e.preventDefault();
     setBookingErr("");
+    if (!currentUser) {
+      sessionStorage.setItem("snow_return_to", "/#simulator");
+      navigate?.("/login");
+      return;
+    }
     if ((riderName || "").trim().length < 2) {
       setBookingErr("Укажите ваше имя (от 2 букв)");
       return;
     }
     if (!isPhoneComplete(phone)) {
       setBookingErr("Введите 10 цифр телефона — например: 707 940 17 55");
+      return;
+    }
+    if (!customDate || customDate < todayIso()) {
+      setBookingErr("Выберите сегодняшнюю или будущую дату занятия");
+      return;
+    }
+    if (!customStartTime) {
+      setBookingErr("Укажите желаемое время старта");
       return;
     }
 
@@ -235,7 +325,7 @@ export function TurnSimulator({
           ridersCount,
           skillLevel: exp,
           notes,
-          planSummary: activeExp.steps.join(" | "),
+          planSummary: (aiCustomSteps || activeExp.steps).join(" | "),
           visitId: getVisitId(),
         },
       });
@@ -262,30 +352,53 @@ export function TurnSimulator({
           </div>
           <p className="section-desc">
             Не подстраивайтесь под чужие часы: выберите кто едет, ваш опыт, курорт и
-            назначьте удобную дату и время — справа сразу сформируется ваш пропуск{" "}
-            <strong>Snow Pass</strong> с расчётом на каждого.
+            назначьте любую удобную дату и точное время — справа сразу сформируется
+            пропуск <strong>Snow Pass</strong> с расчётом на каждого.
           </p>
         </div>
 
-        {/* Optional AI natural-language autofill bar */}
+        {/* Gemini AI bar — strictly gated behind account login */}
         <form className="smart-phrase-bar" onSubmit={handleSmartFill}>
           <label htmlFor="smart-phrase-input" className="smart-phrase-label">
-            Быстрый ввод одной фразой:
+            Подбор с Gemini AI:
           </label>
           <input
             id="smart-phrase-input"
             type="text"
             value={aiText}
             onChange={(e) => setAiText(e.target.value)}
-            placeholder="Например: Нас трое друзей на сноуборде впервые, хотим на Ак-Булак…"
+            disabled={!currentUser}
+            placeholder={
+              currentUser
+                ? "Напишите своими словами: Нас трое друзей на лыжах завтра к 12:30 на Ак-Булак…"
+                : "Войдите в аккаунт ученика, чтобы описать поездку своими словами для Gemini AI"
+            }
           />
-          <button type="submit" className="btn btn-outline" disabled={aiBusy}>
-            {aiBusy ? "Подбираем…" : "Заполнить автоматически"}
-          </button>
+          {currentUser ? (
+            <button type="submit" className="btn btn-outline" disabled={aiBusy}>
+              {aiBusy ? "Gemini считает…" : "Заполнить с Gemini AI"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-cyan"
+              onClick={() => {
+                sessionStorage.setItem("snow_return_to", "/#simulator");
+                navigate?.("/login");
+              }}
+            >
+              Войти для Gemini AI →
+            </button>
+          )}
         </form>
+        {aiError && (
+          <div className="error-banner" style={{ marginBottom: "16px" }} role="alert">
+            {aiError}
+          </div>
+        )}
 
         <div className="builder-layout">
-          {/* LEFT: 4 Intuitive Human Steps */}
+          {/* LEFT: 4 Intuitive Steps */}
           <div className="builder-steps-col">
             {/* STEP 1 */}
             <div className="builder-step-box">
@@ -403,12 +516,12 @@ export function TurnSimulator({
               </p>
             </div>
 
-            {/* STEP 4: Custom Schedule vs Existing Slots */}
-            <div className="builder-step-box">
+            {/* STEP 4: Custom Date & Any Exact Time */}
+            <div className="builder-step-box" id="step-custom-time">
               <div className="step-header-between">
                 <div className="step-header-line">
                   <span className="step-badge">ШАГ 4</span>
-                  <h3>Выберите удобное расписание</h3>
+                  <h3>Назначьте свою дату и время</h3>
                 </div>
                 <div className="segmented-switch">
                   <button
@@ -432,11 +545,11 @@ export function TurnSimulator({
                 <div className="custom-schedule-controls">
                   <div className="custom-date-row">
                     <div className="field-row">
-                      <label htmlFor="custom-date-picker">Желаемая дата</label>
+                      <label htmlFor="custom-date-picker">Ваша дата выезда</label>
                       <input
                         id="custom-date-picker"
                         type="date"
-                        min={new Date().toISOString().slice(0, 10)}
+                        min={todayIso()}
                         value={customDate}
                         onChange={(e) => {
                           setCustomDate(e.target.value);
@@ -445,27 +558,60 @@ export function TurnSimulator({
                       />
                     </div>
 
-                    {ridersCount === 1 && who !== "kids" && exp !== "freeride" && (
-                      <div className="field-row">
-                        <label htmlFor="custom-dur-picker">Длительность</label>
-                        <select
-                          id="custom-dur-picker"
-                          value={selectedDurationId}
-                          onChange={(e) => setSelectedDurationId(e.target.value)}
-                        >
-                          <option value="ind-90">1,5 часа — 45 000 ₸</option>
-                          <option value="ind-120">2 часа — 60 000 ₸</option>
-                          <option value="ind-halfday">Полдня (3 часа) — 120 000 ₸</option>
-                          <option value="ind-fullday">Полный день (6 ч) — 240 000 ₸</option>
-                        </select>
-                      </div>
-                    )}
+                    <div className="field-row">
+                      <label htmlFor="custom-exact-time">
+                        Точное время начала (любое)
+                      </label>
+                      <input
+                        id="custom-exact-time"
+                        type="time"
+                        min="08:30"
+                        max="21:00"
+                        value={customStartTime}
+                        onChange={(e) => {
+                          setCustomStartTime(e.target.value);
+                          setBookedResult(null);
+                        }}
+                      />
+                    </div>
                   </div>
 
+                  {ridersCount === 1 && who !== "kids" && exp !== "freeride" && (
+                    <div className="field-row">
+                      <label htmlFor="custom-dur-picker">
+                        Формат и длительность индивидуального урока
+                      </label>
+                      <select
+                        id="custom-dur-picker"
+                        value={selectedDurationId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setSelectedDurationId(nextId);
+                          if (nextId === "ind-night") setCustomStartTime("19:00");
+                          setBookedResult(null);
+                        }}
+                      >
+                        <option value="ind-90">1,5 часа — 45 000 ₸</option>
+                        <option value="ind-120">2 часа — 60 000 ₸</option>
+                        <option value="ind-halfday">
+                          Полдня (3 часа) — 120 000 ₸
+                        </option>
+                        <option value="ind-fullday">
+                          Полный день (6 часов) — 240 000 ₸
+                        </option>
+                        <option value="ind-night">
+                          Ночное катание (2 часа, с 19:00) — 80 000 ₸
+                        </option>
+                      </select>
+                    </div>
+                  )}
+
                   <div>
-                    <span className="time-sublabel">Время начала на склоне:</span>
+                    <span className="time-sublabel">
+                      Или нажмите быстрый час старта:
+                    </span>
                     <div className="time-chips-grid">
-                      {START_TIMES.map((tm) => (
+                      {QUICK_TIMES.map((tm) => (
                         <button
                           key={tm}
                           type="button"
@@ -474,10 +620,13 @@ export function TurnSimulator({
                           }`}
                           onClick={() => {
                             setCustomStartTime(tm);
+                            if (tm === "19:00" && ridersCount === 1 && who === "solo") {
+                              setSelectedDurationId("ind-night");
+                            }
                             setBookedResult(null);
                           }}
                         >
-                          {tm}
+                          {tm === "19:00" ? "19:00 (Ночь)" : tm}
                         </button>
                       ))}
                     </div>
@@ -519,11 +668,13 @@ export function TurnSimulator({
                         onClick={() =>
                           onSelectExistingSlot(sl, {
                             riders: ridersCount,
-                            planSummary: activeExp.steps.join(" | "),
+                            planSummary: (aiCustomSteps || activeExp.steps).join(
+                              " | "
+                            ),
                           })
                         }
                       >
-                        Выбрать
+                        Записаться в это окно
                       </button>
                     </div>
                   ))}
@@ -550,8 +701,8 @@ export function TurnSimulator({
                 <strong>{resortName}</strong>
               </div>
               <div>
-                <span>Дата и старт</span>
-                <strong>
+                <span>Ваша дата и старт</span>
+                <strong className="text-yellow">
                   {customDate} · {customStartTime}
                 </strong>
               </div>
@@ -645,9 +796,9 @@ export function TurnSimulator({
             ) : !currentUser ? (
               <div className="pass-inline-form">
                 <p className="muted-text">
-                  Запись на склон и управление пропуском доступны только
-                  авторизованным ученикам. Войдите или создайте аккаунт за 15
-                  секунд:
+                  Ваша дата <strong>{customDate}</strong> и время{" "}
+                  <strong>{customStartTime}</strong> сохранены! Войдите или
+                  создайте аккаунт ученика, чтобы закрепить пропуск:
                 </p>
                 <button
                   type="button"
