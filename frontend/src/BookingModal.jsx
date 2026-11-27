@@ -4,6 +4,7 @@ import { formatPhoneInput, isPhoneComplete, SCHOOL_PHONE_DISPLAY } from "./api.j
 export function BookingModal({
   slot,
   currentUser,
+  navigate,
   defaultRiders = 1,
   planSummary = "",
   onClose,
@@ -143,7 +144,43 @@ export function BookingModal({
               </button>
             </div>
 
-            {result ? (
+            {!currentUser ? (
+              <div className="booking-confirmed">
+                <p className="confirm-lead">
+                  Запись на занятия доступна только для зарегистрированных
+                  пользователей — чтобы пропуск сохранился в вашем личном кабинете
+                  и вы могли переносить время без звонков.
+                </p>
+                <div className="slot-info-bar" style={{ marginBottom: "16px" }}>
+                  <span>
+                    {slot.dateLabel}, <strong>{slot.timeLabel}</strong>
+                  </span>
+                  <span>
+                    {slot.priceKzt.toLocaleString("ru-RU")} ₸ ({slot.pricingUnit})
+                  </span>
+                </div>
+                <div className="dialog-footer-btns">
+                  <button
+                    type="button"
+                    className="btn btn-yellow"
+                    onClick={() => {
+                      dialogRef.current?.close();
+                      sessionStorage.setItem("snow_return_to", "/#schedule");
+                      navigate?.("/login");
+                    }}
+                  >
+                    Войти / Зарегистрироваться
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => dialogRef.current?.close()}
+                  >
+                    Отмена
+                  </button>
+                </div>
+              </div>
+            ) : result ? (
               <div className="booking-confirmed">
                 <p className="confirm-lead">
                   Окно сохранено в расписании школы (и в вашем личном кабинете,

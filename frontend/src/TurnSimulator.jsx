@@ -73,6 +73,7 @@ const START_TIMES = [
 
 export function TurnSimulator({
   currentUser,
+  navigate,
   tariffs,
   resorts,
   slots,
@@ -95,6 +96,13 @@ export function TurnSimulator({
   // Inline booking fields inside the Live Snow Pass
   const [riderName, setRiderName] = useState(currentUser?.name || "");
   const [phone, setPhone] = useState(currentUser?.phone || "");
+
+  React.useEffect(() => {
+    if (currentUser) {
+      setRiderName((prev) => prev || currentUser.name || "");
+      setPhone((prev) => prev || currentUser.phone || "");
+    }
+  }, [currentUser]);
   const [notes, setNotes] = useState("");
   const [bookingBusy, setBookingBusy] = useState(false);
   const [bookingErr, setBookingErr] = useState("");
@@ -614,8 +622,9 @@ export function TurnSimulator({
                   Пропуск {bookedResult.booking.code} создан в расписании!
                 </strong>
                 <p>
-                  Запись сохранена (и доступна в вашем личном кабинете). Отправьте
-                  готовую карточку в WhatsApp для подтверждения точки встречи:
+                  Запись закреплена за вашим аккаунтом и доступна в личном
+                  кабинете. Отправьте карточку в WhatsApp для подтверждения точки
+                  встречи:
                 </p>
                 <a
                   href={bookedResult.whatsappUrl}
@@ -628,9 +637,27 @@ export function TurnSimulator({
                 <button
                   type="button"
                   className="btn btn-outline btn-block"
-                  onClick={() => setBookedResult(null)}
+                  onClick={() => navigate?.("/account")}
                 >
-                  Собрать ещё одно занятие
+                  Перейти в личный кабинет
+                </button>
+              </div>
+            ) : !currentUser ? (
+              <div className="pass-inline-form">
+                <p className="muted-text">
+                  Запись на склон и управление пропуском доступны только
+                  авторизованным ученикам. Войдите или создайте аккаунт за 15
+                  секунд:
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-yellow btn-block"
+                  onClick={() => {
+                    sessionStorage.setItem("snow_return_to", "/#simulator");
+                    navigate?.("/login");
+                  }}
+                >
+                  Войти или создать аккаунт для записи →
                 </button>
               </div>
             ) : (

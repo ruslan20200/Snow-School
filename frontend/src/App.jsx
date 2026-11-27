@@ -430,6 +430,7 @@ export function HomePage({ currentUser, navigate }) {
         {/* 4. INTERACTIVE TRIP BUILDER & LIVE SNOW PASS */}
         <TurnSimulator
           currentUser={currentUser}
+          navigate={navigate}
           tariffs={tariffs}
           resorts={resorts}
           slots={slots}
@@ -892,6 +893,7 @@ export function HomePage({ currentUser, navigate }) {
       <BookingModal
         slot={selectedSlot}
         currentUser={currentUser}
+        navigate={navigate}
         defaultRiders={modalDefaults.riders}
         planSummary={modalDefaults.planSummary}
         onClose={() => setSelectedSlot(null)}

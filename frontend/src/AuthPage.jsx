@@ -42,8 +42,11 @@ export function AuthPage({ currentUser, onAuthSuccess, navigate }) {
         body: { email: loginEmail, password: loginPassword },
       });
       onAuthSuccess(res.user);
+      const returnTo = sessionStorage.getItem("snow_return_to");
+      sessionStorage.removeItem("snow_return_to");
       if (res.user.role === "admin") navigate("/admin");
       else if (res.user.role === "dispatcher") navigate("/dispatch");
+      else if (returnTo) navigate(returnTo);
       else navigate("/account");
     } catch (err) {
       setError(err.message);
@@ -67,7 +70,9 @@ export function AuthPage({ currentUser, onAuthSuccess, navigate }) {
         },
       });
       onAuthSuccess(res.user);
-      navigate("/account");
+      const returnTo = sessionStorage.getItem("snow_return_to");
+      sessionStorage.removeItem("snow_return_to");
+      navigate(returnTo || "/account");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -87,8 +92,11 @@ export function AuthPage({ currentUser, onAuthSuccess, navigate }) {
         body: { email, password },
       });
       onAuthSuccess(res.user);
+      const returnTo = sessionStorage.getItem("snow_return_to");
+      sessionStorage.removeItem("snow_return_to");
       if (res.user.role === "admin") navigate("/admin");
       else if (res.user.role === "dispatcher") navigate("/dispatch");
+      else if (returnTo) navigate(returnTo);
       else navigate("/account");
     } catch (err) {
       setError(err.message);

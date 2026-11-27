@@ -105,6 +105,11 @@ export function createApiHandler({ dataDir } = {}) {
       }
 
       if (path === "/api/bookings" && req.method === "POST") {
+        if (!currentUser) {
+          return send(401, {
+            error: "Для записи на занятие войдите в аккаунт или зарегистрируйтесь",
+          });
+        }
         const body = await readJson(req).catch(() => ({}));
         const created = store.createBooking(body, currentUser);
         if (created.error) return send(400, { error: created.error });
