@@ -1,0 +1,18 @@
+{
+  "name": "snow-school",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "build": "npm run build -w frontend",
+    "api": "node backend/src/server.js",
+    "start": "node scripts/start.js"
+  }
+}
